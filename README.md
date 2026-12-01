@@ -194,3 +194,5 @@ The check exercises v2 session creation, physical approval and denial, unauthori
 ## License
 
 MIT License. See [LICENSE](LICENSE) for details.
+
+See [MAINTAINERS.md](MAINTAINERS.md) for trusted release signers and the signature policy.
