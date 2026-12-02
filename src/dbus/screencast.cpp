@@ -80,10 +80,13 @@ namespace xdpu {
       }
     }
 
-    const OutputInfo* findOutput(const WaylandContext& wayland, const std::string& name) {
-      const auto& outputs = wayland.outputs();
+    const OutputInfo* findOutput(const std::vector<OutputInfo>& outputs, std::string_view name) {
       const auto it = std::ranges::find_if(outputs, [&](const OutputInfo& output) { return output.name == name; });
       return it == outputs.end() ? nullptr : &*it;
+    }
+
+    const OutputInfo* findOutput(const WaylandContext& wayland, const std::string& name) {
+      return findOutput(wayland.outputs(), name);
     }
 
     const ToplevelInfo* findToplevelByIdentifier(const WaylandContext& wayland, const std::string& identifier) {
@@ -528,6 +531,22 @@ namespace xdpu {
           startDynamic(std::nullopt, *mode);
           return;
         }
+        if (const auto selection = resolveAutoMonitorSelection(
+                portal.config.screencast, portal.wayland.outputs(), session->sourceTypes()
+            )) {
+          startCaptures({{*selection}, false});
+          return;
+        }
+        if (!portal.config.screencast.alwaysAsk && (session->sourceTypes() & kSourceMonitor) != 0) {
+          if (portal.config.screencast.defaultMonitor.empty()) {
+            std::println(stderr, "screencast: always_ask is false without default_monitor; opening chooser");
+          } else {
+            std::println(
+                stderr, "screencast: configured default_monitor '{}' is unavailable; opening chooser",
+                portal.config.screencast.defaultMonitor
+            );
+          }
+        }
         runChooser();
       }
 
@@ -614,7 +633,9 @@ namespace xdpu {
         }
 
         auto self = shared_from_this();
-        std::string input = portal.wayland.buildChooserJson(session->sourceTypes(), session->multiple());
+        std::string input = portal.wayland.buildChooserJson(
+            session->sourceTypes(), session->multiple(), portal.config.screencast.defaultMonitor
+        );
         input.push_back('\n');
         process = AsyncProcess::start(
             portal.loop, portal.config.screencast.chooserCmd, std::move(input), [self](const ProcessResult& child) {
@@ -1072,6 +1093,19 @@ namespace xdpu {
       op->start(handle);
     }
   };
+
+  std::optional<Session::Selection> resolveAutoMonitorSelection(
+      const Config::Screencast& config, const std::vector<OutputInfo>& outputs, uint32_t sourceTypes
+  ) {
+    if (config.alwaysAsk || (sourceTypes & kSourceMonitor) == 0 || config.defaultMonitor.empty()) {
+      return std::nullopt;
+    }
+    const OutputInfo* output = findOutput(outputs, config.defaultMonitor);
+    if (output == nullptr) {
+      return std::nullopt;
+    }
+    return selectionForOutput(*output);
+  }
 
   ScreenCastPortal::ScreenCastPortal(
       Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, const Config& config, WaylandContext& wayland,

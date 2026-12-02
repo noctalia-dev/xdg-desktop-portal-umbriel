@@ -1,9 +1,15 @@
 #pragma once
 
+#include "config/config.h"
+#include "dbus/session.h"
+#include "wayland/wayland.h"
+
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace sdbus {
   class IConnection;
@@ -14,9 +20,11 @@ namespace xdpu {
 
   class Loop;
   class PipeWireContext;
-  class WaylandContext;
   struct ScreenCastCommand;
-  struct Config;
+
+  std::optional<Session::Selection> resolveAutoMonitorSelection(
+      const Config::Screencast& config, const std::vector<OutputInfo>& outputs, uint32_t sourceTypes
+  );
 
   class ScreenCastPortal {
   public:

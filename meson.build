@@ -226,6 +226,32 @@ if get_option('tests')
   )
   test('pipewire-buffer-params', buffer_params_test)
 
+  screencast_default_monitor_test = executable(
+    'screencast-default-monitor-test',
+    files(
+      'tests/screencast_default_monitor.cpp',
+      'src/config/config.cpp',
+      'src/dbus/request.cpp',
+      'src/dbus/screencast.cpp',
+      'src/dbus/session.cpp',
+      'src/loop/loop.cpp',
+      'src/pipewire/pipewire.cpp',
+      'src/umbriel/ipc.cpp',
+      'src/wayland/wayland.cpp',
+    ) + protocol_sources + [defaults_h],
+    include_directories: [include_directories('src'), include_directories('.')],
+    dependencies: [
+      sdbus_dep,
+      pipewire_dep,
+      wayland_client_dep,
+      libdrm_dep,
+      gbm_dep,
+      tomlplusplus_dep,
+      nlohmann_json_dep,
+    ],
+  )
+  test('screencast-default-monitor', screencast_default_monitor_test)
+
   if get_option('picker')
     picker_theme_test = executable(
       'picker-theme-test',
@@ -234,6 +260,14 @@ if get_option('tests')
       dependencies: [noctalia_ui_dep, nlohmann_json_dep],
     )
     test('picker-theme', picker_theme_test)
+
+    picker_request_test = executable(
+      'picker-request-test',
+      files('tests/picker_request.cpp', 'src/picker/request.cpp'),
+      include_directories: include_directories('src'),
+      dependencies: [nlohmann_json_dep],
+    )
+    test('picker-request', picker_request_test)
   endif
 endif
 

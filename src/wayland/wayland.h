@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <vector>
 
@@ -128,7 +129,7 @@ namespace xdpu {
     // Compositor-reported focused output, marked `"focused": true` in the chooser request.
     void setFocusedOutput(std::optional<std::string> name);
 
-    std::string buildChooserJson(uint32_t sourceTypes, bool multiple) const;
+    std::string buildChooserJson(uint32_t sourceTypes, bool multiple, std::string_view defaultMonitor = {}) const;
 
     struct Impl;
     struct CursorCapture;
@@ -211,5 +212,11 @@ namespace xdpu {
   private:
     std::unique_ptr<Impl> m_impl;
   };
+
+  std::string buildChooserRequestJson(
+      const std::vector<OutputInfo>& outputs, const std::vector<ToplevelInfo>& toplevels,
+      const std::optional<std::string>& focusedOutput, std::string_view defaultMonitor, uint32_t sourceTypes,
+      bool multiple
+  );
 
 } // namespace xdpu

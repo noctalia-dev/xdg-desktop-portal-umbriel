@@ -1201,7 +1201,11 @@ namespace xdpu {
 
   void WaylandContext::setFocusedOutput(std::optional<std::string> name) { m_impl->focusedOutput = std::move(name); }
 
-  std::string WaylandContext::buildChooserJson(uint32_t sourceTypes, bool multiple) const {
+  std::string buildChooserRequestJson(
+      const std::vector<OutputInfo>& outputs, const std::vector<ToplevelInfo>& toplevels,
+      const std::optional<std::string>& focusedOutput, std::string_view defaultMonitor, uint32_t sourceTypes,
+      bool multiple
+  ) {
     nlohmann::json request;
     request["multiple"] = multiple;
     request["types"] = nlohmann::json::array();
@@ -1210,21 +1214,22 @@ namespace xdpu {
 
     if ((sourceTypes & kSourceMonitor) != 0) {
       request["types"].push_back("monitor");
-      for (const OutputInfo& output : m_impl->outputs) {
+      for (const OutputInfo& output : outputs) {
         request["outputs"].push_back({
             {"name", output.name},
             {"title", output.name},
             {"description", output.description},
             {"width", output.width},
             {"height", output.height},
-            {"focused", m_impl->focusedOutput == output.name},
+            {"focused", focusedOutput == output.name},
+            {"default", !defaultMonitor.empty() && defaultMonitor == output.name},
         });
       }
     }
 
     if ((sourceTypes & kSourceWindow) != 0) {
       request["types"].push_back("window");
-      for (const ToplevelInfo& toplevel : m_impl->toplevels) {
+      for (const ToplevelInfo& toplevel : toplevels) {
         request["windows"].push_back({
             {"identifier", toplevel.identifier},
             {"app_id", toplevel.appId},
@@ -1234,6 +1239,13 @@ namespace xdpu {
     }
 
     return request.dump();
+  }
+
+  std::string
+  WaylandContext::buildChooserJson(uint32_t sourceTypes, bool multiple, std::string_view defaultMonitor) const {
+    return buildChooserRequestJson(
+        m_impl->outputs, m_impl->toplevels, m_impl->focusedOutput, defaultMonitor, sourceTypes, multiple
+    );
   }
 
   std::unique_ptr<WaylandContext::CaptureSession> WaylandContext::createOutputCapture(
