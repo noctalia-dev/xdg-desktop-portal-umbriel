@@ -73,6 +73,12 @@ namespace xdpu {
       }
     }
 
+    void readBool(const toml::table& table, std::string_view tableName, std::string_view key, bool& target) {
+      if (const auto value = table[tableName][key].value<bool>()) {
+        target = *value;
+      }
+    }
+
   } // namespace
 
   Config loadConfig(const Config& onParseError) {
@@ -89,6 +95,8 @@ namespace xdpu {
 
       readString(table, "screencast", "chooser_cmd", config.screencast.chooserCmd);
       readInt(table, "screencast", "max_fps", config.screencast.maxFps);
+      readString(table, "screencast", "default_monitor", config.screencast.defaultMonitor);
+      readBool(table, "screencast", "always_ask", config.screencast.alwaysAsk);
 
       readString(table, "screenshot", "cmd", config.screenshot.cmd);
       readString(table, "screenshot", "color_pick_cmd", config.screenshot.colorPickCmd);

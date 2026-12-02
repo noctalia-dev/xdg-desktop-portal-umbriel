@@ -13,6 +13,8 @@ namespace xdpu {
     struct Screencast {
       std::string chooserCmd = XDPU_DEFAULT_CHOOSER_CMD;
       int maxFps = 0;
+      std::string defaultMonitor;
+      bool alwaysAsk = true;
 
       bool operator==(const Screencast&) const = default;
     } screencast;

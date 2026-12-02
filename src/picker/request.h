@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +14,7 @@ namespace xdpu::picker {
     int width = 0;
     int height = 0;
     bool focused = false;
+    bool isDefault = false;
   };
 
   struct WindowItem {
@@ -32,5 +35,6 @@ namespace xdpu::picker {
   std::string readStdin();
   // Invalid JSON yields an empty request; malformed entries are skipped or read as empty fields.
   ShareRequest parseRequest(const std::string& input);
+  std::optional<std::size_t> initialSelectedOutput(const ShareRequest& request);
 
 } // namespace xdpu::picker
