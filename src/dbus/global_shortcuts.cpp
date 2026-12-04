@@ -26,6 +26,7 @@ namespace xdpu {
     constexpr size_t kSessionLimit = 64;
     constexpr size_t kRequestLimit = 64;
     constexpr size_t kShortcutLimit = 128;
+    constexpr size_t kActiveShortcutLimit = 512;
     constexpr int kCacheRetryMs = 25;
     using Shortcuts = std::vector<sdbus::Struct<std::string, PortalResults>>;
     using CacheStatus = GlobalShortcutCacheStatus;
@@ -212,7 +213,11 @@ namespace xdpu {
         portal.loop.removeTimer(operation->retry);
         // Release the application lock before the frontend can issue another call.
         operation->transaction.reset();
-        if (status == 0 && operation->kind == Kind::Bind) {
+        if (status == 0
+            && (operation->kind == Kind::Bind
+                || (operation->kind == Kind::Create
+                    && operation->result
+                    && operation->result->status == BridgeStatus::Success))) {
           bound = true;
         }
         try {
@@ -292,7 +297,7 @@ namespace xdpu {
           if (active.contains(id)) {
             return;
           }
-          if (active.size() >= kShortcutLimit) {
+          if (active.size() >= kActiveShortcutLimit) {
             close(true);
             return;
           }
@@ -313,7 +318,7 @@ namespace xdpu {
           portal.object.emitSignal("ShortcutsChanged")
               .onInterface(kInterface)
               .withArguments(sdbus::ObjectPath{path}, publicShortcuts(shortcuts));
-        } else if (pending && pending->kind == Kind::Bind) {
+        } else if (pending && (pending->kind == Kind::Bind || pending->kind == Kind::Create)) {
           deferredChanges = std::move(shortcuts);
         }
       }

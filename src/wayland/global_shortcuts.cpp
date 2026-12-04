@@ -17,6 +17,7 @@ namespace xdpu {
     constexpr size_t kSessionLimit = 16;
     constexpr size_t kOperationLimit = 64;
     constexpr size_t kShortcutLimit = 128;
+    constexpr size_t kSnapshotLimit = 512;
 
     bool validText(std::string_view text, size_t limit, bool allowEmpty = true) {
       if ((!allowEmpty && text.empty()) || text.size() > limit || text.contains('\0')) {
@@ -30,9 +31,11 @@ namespace xdpu {
       return true;
     }
 
-    bool
-    appendShortcut(std::vector<GlobalShortcut>& entries, const char* id, const char* description, const char* trigger) {
-      if (entries.size() >= kShortcutLimit
+    bool appendShortcut(
+        std::vector<GlobalShortcut>& entries, const char* id, const char* description, const char* trigger,
+        size_t limit = kSnapshotLimit
+    ) {
+      if (entries.size() >= limit
           || !validText(id, 256, false)
           || !validText(description, 1024)
           || !validText(trigger, 256, false)
@@ -210,7 +213,10 @@ namespace xdpu {
               return;
             }
             if (found->second.kind == Kind::Restore
-                || !appendShortcut(found->second.shortcuts, id, description, trigger)) {
+                || !appendShortcut(
+                    found->second.shortcuts, id, description, trigger,
+                    found->second.kind == Kind::Bind ? kShortcutLimit : kSnapshotLimit
+                )) {
               self->close();
             }
           },

@@ -338,13 +338,46 @@ namespace {
         "same-application creates did not serialize credential rotation"
     );
     fixture.send("grant", 0, request, "rotated");
+    fixture.send("activated", 0, 0);
+    fixture.send("changed", 0, 0);
+    fixture.send("changes-done", 0, 0);
+    fixture.barrier();
+    require(fixture.activated.empty() && fixture.changed.empty(), "unfinished restore forwarded shortcut events");
     fixture.send("restored", 0, request);
     fixture.expect(first, 0);
+    fixture.barrier();
+    require(fixture.changed.size() == 1, "restore lost its deferred shortcut snapshot");
+    fixture.changed.clear();
+    fixture.send("deactivated", 0, 0);
+    fixture.barrier();
+    require(fixture.deactivated.empty(), "restore forwarded a release for a suppressed activation");
+    auto listed = fixture.list(0);
+    const auto listRequest = fixture.request(0, "list");
+    fixture.send("shortcut", 0, listRequest);
+    fixture.send("listed", 0, listRequest);
+    fixture.expect(listed, 0);
+    fixture.send("activated", 0, 0);
+    fixture.send("deactivated", 0, 0);
+    fixture.send("changed", 0, 0);
+    fixture.send("changes-done", 0, 0);
+    fixture.barrier();
+    require(
+        fixture.activated.size() == 1 && fixture.deactivated.size() == 1 && fixture.changed.size() == 1,
+        "restored session did not forward shortcut events without an explicit bind"
+    );
     request = fixture.request(1, "restore");
     require(fixture.seen(1)[0]["credential"] == "rotated", "next session restored a stale credential");
     fixture.transport.send({{"op", "restored"}, {"session", 1}, {"request", request}, {"status", 2}});
     fixture.expect(second, 0);
     require(!fixture.credential(), "invalid cached credential was not cleared");
+    fixture.send("activated", 1, 0);
+    fixture.send("deactivated", 1, 0);
+    fixture.send("changes-done", 1, 0);
+    fixture.barrier();
+    require(
+        fixture.activated.size() == 1 && fixture.deactivated.size() == 1 && fixture.changed.size() == 1,
+        "rejected restore forwarded shortcut events"
+    );
     auto bound = fixture.bind(1, {});
     request = fixture.request(1, "bind");
     fixture.send("grant", 1, request, "fresh-approval");
