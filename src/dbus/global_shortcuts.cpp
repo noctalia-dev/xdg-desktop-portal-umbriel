@@ -225,8 +225,8 @@ namespace xdpu {
         } catch (const sdbus::Error&) {
           // A disconnected caller still needs its request and locks retired.
         }
-        if (bound && deferredChanges) {
-          auto pendingChanges = std::exchange(deferredChanges, std::nullopt);
+        auto pendingChanges = std::exchange(deferredChanges, std::nullopt);
+        if (status == 0 && bound && pendingChanges) {
           changes(std::move(*pendingChanges));
         }
         const auto handle = operation->handle;
@@ -289,12 +289,16 @@ namespace xdpu {
         }
       }
 
+      bool registrationPending() const { return pending && pending->kind != Kind::List; }
+
       void signal(const char* name, const std::string& id, uint64_t time) {
         if (closed || !bound) {
           return;
         }
         if (std::string_view(name) == "Activated") {
-          if (active.contains(id)) {
+          // A new registration may still be saving its credential. Releases
+          // for activations already sent to the application must pass through.
+          if (registrationPending() || active.contains(id)) {
             return;
           }
           if (active.size() >= kActiveShortcutLimit) {
@@ -314,12 +318,12 @@ namespace xdpu {
         if (closed) {
           return;
         }
-        if (bound) {
+        if (registrationPending()) {
+          deferredChanges = std::move(shortcuts);
+        } else if (bound) {
           portal.object.emitSignal("ShortcutsChanged")
               .onInterface(kInterface)
               .withArguments(sdbus::ObjectPath{path}, publicShortcuts(shortcuts));
-        } else if (pending && (pending->kind == Kind::Bind || pending->kind == Kind::Create)) {
-          deferredChanges = std::move(shortcuts);
         }
       }
 

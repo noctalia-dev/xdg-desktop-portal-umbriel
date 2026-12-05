@@ -504,6 +504,92 @@ namespace {
     );
   }
 
+  void restoredRebindWaitsForPersistence() {
+    for (const std::string_view outcome : {"success", "failure", "cancel"}) {
+      BusFixture fixture;
+      {
+        auto acquired = Cache(fixture.files.path).acquire("org.test.App");
+        require(
+            acquired.transaction && acquired.transaction->save("original") == xdpu::GlobalShortcutCacheStatus::Ready,
+            "restore fixture cache setup failed"
+        );
+      }
+      auto created = fixture.create(0);
+      const auto restoreRequest = fixture.request(0, "restore");
+      fixture.send("grant", 0, restoreRequest, "rotated");
+      fixture.send("restored", 0, restoreRequest);
+      fixture.expect(created, 0);
+      fixture.transport.send({{"op", "activated"}, {"time", 100}});
+      fixture.until([&] { return fixture.activated.size() == 1; });
+
+      auto bound = fixture.bind(0);
+      const auto request = fixture.request(0, "bind");
+      const int lock =
+          open((fixture.files.path.parent_path() / ".global-shortcuts-credentials.lock").c_str(), O_RDWR | O_CLOEXEC);
+      require(lock >= 0, "cache file lock setup failed");
+      struct flock range{};
+      range.l_type = F_WRLCK;
+      range.l_whence = SEEK_SET;
+      range.l_len = 1;
+      require(fcntl(lock, F_OFD_SETLK, &range) == 0, "cache file lock failed");
+      fixture.send("grant", 0, request, "rebound");
+      fixture.send("shortcut", 0, request);
+      fixture.send("bound", 0, request);
+      fixture.transport.send({{"op", "deactivated"}, {"time", 101}});
+      fixture.transport.send({{"op", "activated"}, {"time", 102}});
+      fixture.send("changed", 0, 0);
+      fixture.send("changes-done", 0, 0);
+      fixture.send("changes-done", 0, 0);
+      fixture.barrier();
+      require(
+          !bound->done && fixture.activated == std::vector<uint64_t>{100} && fixture.changed.empty(),
+          "restored rebind forwarded activation or changes before persisting its credential"
+      );
+      require(fixture.deactivated == std::vector<uint64_t>{101}, "pending rebind suppressed an already-held release");
+
+      if (outcome == "cancel") {
+        const auto cancelled = fixture.close(bound->handle, kRequestInterface);
+        fixture.until([&] { return cancelled->done; });
+        require(cancelled->error.empty(), "could not cancel a restored rebind during persistence");
+      }
+      failRename = outcome == "failure";
+      renameFailed = false;
+      require(close(lock) == 0, "cache file unlock failed");
+      fixture.expect(bound, outcome == "success" ? 0 : outcome == "failure" ? 2 : 1);
+      failRename = false;
+      fixture.barrier();
+      if (outcome != "success") {
+        require(
+            fixture.changed.empty() && fixture.closed.size() == 1 && fixture.credential() == "rotated",
+            "failed or cancelled rebind published deferred changes or saved its credential"
+        );
+        require(outcome != "failure" || renameFailed, "credential write failure was not exercised");
+        require(!fixture.transport.send({{"op", "alive"}}).get<bool>(), "failed rebind retained its bridge session");
+        continue;
+      }
+      require(fixture.credential() == "rebound", "successful rebind did not persist its credential");
+      require(
+          fixture.changed.size() == 1 && fixture.changed.front().empty(),
+          "successful rebind did not publish only its latest deferred snapshot"
+      );
+      fixture.send("deactivated", 0, 0);
+      fixture.barrier();
+      require(fixture.deactivated == std::vector<uint64_t>{101}, "suppressed activation produced an unmatched release");
+      auto listed = fixture.list(0);
+      const auto listRequest = fixture.request(0, "list");
+      fixture.transport.send({{"op", "activated"}, {"time", 103}});
+      fixture.transport.send({{"op", "deactivated"}, {"time", 104}});
+      fixture.barrier();
+      require(
+          fixture.activated == std::vector<uint64_t>({100, 103})
+              && fixture.deactivated == std::vector<uint64_t>({101, 104}),
+          "successful rebind did not resume events during a pending list"
+      );
+      fixture.send("listed", 0, listRequest);
+      fixture.expect(listed, 0);
+    }
+  }
+
   void validationMissingBridgeAndDeadlines() {
     {
       BusFixture fixture;
@@ -587,6 +673,7 @@ int main() {
     restorationAndSerialization();
     ownershipAndCancellation();
     persistenceFailureAndDelayedSignals();
+    restoredRebindWaitsForPersistence();
     validationMissingBridgeAndDeadlines();
     screenshotRequiresFrontend();
     std::println("global shortcuts portal methods, ownership, persistence, cancellation, and deadlines passed");
