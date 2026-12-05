@@ -197,6 +197,9 @@ namespace {
       return reply;
     }
     void barrier() const {
+      // Queue signals from preceding Wayland events before the D-Bus reply
+      // that marks their delivery to the frontend.
+      transport.sync();
       bool done = false;
       proxy->callMethodAsync("Get")
           .onInterface("org.freedesktop.DBus.Properties")
