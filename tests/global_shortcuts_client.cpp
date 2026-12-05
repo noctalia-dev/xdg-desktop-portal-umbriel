@@ -120,6 +120,46 @@ namespace {
     require(results.size() == 3 && results.back().shortcuts.empty(), "empty list failed");
   }
 
+  void restoredSnapshotsCanContainHistoryFromMultipleBinds() {
+    Fixture fixture;
+    Client client(*fixture.loop, *fixture.wayland);
+    std::vector<Result> results;
+    std::vector<std::vector<xdpu::GlobalShortcut>> changes;
+    auto session = client.createSession(
+        "org.test.App",
+        {.activated = {},
+         .deactivated = {},
+         .changed = [&](auto entries) { changes.push_back(std::move(entries)); },
+         .closed = {}}
+    );
+    const auto restored =
+        session->restore("saved", [&](Result result) { results.push_back(std::move(result)); }).value();
+    fixture.sync();
+    fixture.send({{"op", "grant"}, {"request", restored}, {"credential", "rotated"}});
+    fixture.send({{"op", "restored"}, {"request", restored}});
+    fixture.sync();
+    const auto listed = session->list([&](Result result) { results.push_back(std::move(result)); }).value();
+    fixture.sync();
+    for (size_t index = 0; index < 512; ++index) {
+      const auto id = std::to_string(index);
+      fixture.send({{"op", "shortcut"}, {"request", listed}, {"id", id}});
+      fixture.send({{"op", "changed"}, {"id", id}});
+      fixture.sync();
+      require(!session->closed(), "restored history was limited to one bind request");
+    }
+    fixture.send({{"op", "listed"}, {"request", listed}});
+    fixture.send({{"op", "changes-done"}});
+    fixture.sync();
+    require(
+        !session->closed()
+            && results.size() == 2
+            && results.back().shortcuts.size() == 512
+            && changes.size() == 1
+            && changes.front().size() == 512,
+        "restored history was limited to one bind request"
+    );
+  }
+
   void cancellationAndClosure() {
     Fixture fixture;
     Client client(*fixture.loop, *fixture.wayland);
@@ -220,7 +260,7 @@ namespace {
   void malformedRepliesAndTimeouts() {
     for (const std::string kind :
          {"missing-grant", "wrong-kind", "duplicate-entry", "oversized-description", "invalid-status",
-          "duplicate-grant", "duplicate-change", "overflow"}) {
+          "duplicate-grant", "duplicate-change", "overflow", "bind-overflow"}) {
       Fixture fixture;
       Client client(*fixture.loop, *fixture.wayland);
       int replies = 0;
@@ -234,7 +274,8 @@ namespace {
       };
       const auto request = kind == "missing-grant" || kind == "duplicate-grant"
           ? session->restore("private", failed).value()
-          : session->list(failed).value();
+          : kind == "bind-overflow" ? session->bind({}, failed).value()
+                                    : session->list(failed).value();
       fixture.sync();
       if (kind == "missing-grant") {
         fixture.send({{"op", "restored"}, {"request", request}});
@@ -248,9 +289,11 @@ namespace {
       } else if (kind == "duplicate-change") {
         fixture.send({{"op", "changed"}});
         fixture.send({{"op", "changed"}});
-      } else if (kind == "overflow") {
-        for (size_t i = 0; i < 129; ++i) {
+      } else if (kind == "overflow" || kind == "bind-overflow") {
+        const size_t limit = kind == "bind-overflow" ? 128 : 512;
+        for (size_t i = 0; i <= limit; ++i) {
           fixture.send({{"op", "shortcut"}, {"request", request}, {"id", "id-" + std::to_string(i)}});
+          fixture.sync();
         }
       } else {
         fixture.send(
@@ -348,6 +391,7 @@ namespace {
 int main() {
   try {
     operationsAndEvents();
+    restoredSnapshotsCanContainHistoryFromMultipleBinds();
     cancellationAndClosure();
     managerAndOwnerLifetime();
     malformedRepliesAndTimeouts();

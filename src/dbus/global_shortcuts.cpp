@@ -26,6 +26,7 @@ namespace xdpu {
     constexpr size_t kSessionLimit = 64;
     constexpr size_t kRequestLimit = 64;
     constexpr size_t kShortcutLimit = 128;
+    constexpr size_t kActiveShortcutLimit = 512;
     constexpr int kCacheRetryMs = 25;
     using Shortcuts = std::vector<sdbus::Struct<std::string, PortalResults>>;
     using CacheStatus = GlobalShortcutCacheStatus;
@@ -212,7 +213,11 @@ namespace xdpu {
         portal.loop.removeTimer(operation->retry);
         // Release the application lock before the frontend can issue another call.
         operation->transaction.reset();
-        if (status == 0 && operation->kind == Kind::Bind) {
+        if (status == 0
+            && (operation->kind == Kind::Bind
+                || (operation->kind == Kind::Create
+                    && operation->result
+                    && operation->result->status == BridgeStatus::Success))) {
           bound = true;
         }
         try {
@@ -220,8 +225,8 @@ namespace xdpu {
         } catch (const sdbus::Error&) {
           // A disconnected caller still needs its request and locks retired.
         }
-        if (bound && deferredChanges) {
-          auto pendingChanges = std::exchange(deferredChanges, std::nullopt);
+        auto pendingChanges = std::exchange(deferredChanges, std::nullopt);
+        if (status == 0 && bound && pendingChanges) {
           changes(std::move(*pendingChanges));
         }
         const auto handle = operation->handle;
@@ -284,15 +289,19 @@ namespace xdpu {
         }
       }
 
+      bool registrationPending() const { return pending && pending->kind != Kind::List; }
+
       void signal(const char* name, const std::string& id, uint64_t time) {
         if (closed || !bound) {
           return;
         }
         if (std::string_view(name) == "Activated") {
-          if (active.contains(id)) {
+          // A new registration may still be saving its credential. Releases
+          // for activations already sent to the application must pass through.
+          if (registrationPending() || active.contains(id)) {
             return;
           }
-          if (active.size() >= kShortcutLimit) {
+          if (active.size() >= kActiveShortcutLimit) {
             close(true);
             return;
           }
@@ -309,12 +318,12 @@ namespace xdpu {
         if (closed) {
           return;
         }
-        if (bound) {
+        if (registrationPending()) {
+          deferredChanges = std::move(shortcuts);
+        } else if (bound) {
           portal.object.emitSignal("ShortcutsChanged")
               .onInterface(kInterface)
               .withArguments(sdbus::ObjectPath{path}, publicShortcuts(shortcuts));
-        } else if (pending && pending->kind == Kind::Bind) {
-          deferredChanges = std::move(shortcuts);
         }
       }
 
