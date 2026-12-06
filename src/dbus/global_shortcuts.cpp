@@ -2,9 +2,11 @@
 
 #include "dbus/frontend.h"
 #include "dbus/request.h"
+#include "defaults.h"
 #include "loop/loop.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -13,6 +15,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -31,6 +34,20 @@ namespace xdpu {
     using Shortcuts = std::vector<sdbus::Struct<std::string, PortalResults>>;
     using CacheStatus = GlobalShortcutCacheStatus;
     using BridgeStatus = GlobalShortcutStatus;
+
+    std::string editorCommand() {
+      const char* configured = std::getenv("UMBRIEL_SHORTCUTS_EDITOR");
+      const std::string path = configured != nullptr ? configured : XDPU_SHORTCUT_EDITOR;
+      if (path.empty() || access(path.c_str(), X_OK) != 0) {
+        return {};
+      }
+      // The child receives all requester data through stdin, never shell arguments.
+      std::string quoted = "'";
+      for (const char c : path) {
+        quoted += c == '\'' ? "'\\''" : std::string(1, c);
+      }
+      return "exec " + quoted + "' --portal";
+    }
 
     sdbus::Error failure(const char* message) {
       return sdbus::Error{sdbus::Error::Name{"org.freedesktop.portal.Error.Failed"}, message};
@@ -129,6 +146,8 @@ namespace xdpu {
       std::optional<std::vector<GlobalShortcut>> deferredChanges;
       bool bindAttempted = false;
       bool closed = false;
+      std::vector<std::string> requestedIds;
+      std::shared_ptr<AsyncProcess> editor;
 
       Session(Impl& portal, std::string path, std::string application, std::string sender)
           : portal(portal), path(std::move(path)), application(std::move(application)), sender(std::move(sender)) {}
@@ -204,6 +223,26 @@ namespace xdpu {
         return true;
       }
 
+      bool openEditor() {
+        if (editor) {
+          return true;
+        }
+        const auto command = editorCommand();
+        if (closed || !ready || !bound || command.empty()) {
+          return false;
+        }
+        const std::weak_ptr<Session> weak = shared_from_this();
+        editor = AsyncProcess::start(
+            portal.loop, command, nlohmann::json{{"application", application}, {"ids", requestedIds}}.dump(),
+            [weak](const ProcessResult&) {
+              if (const auto session = weak.lock()) {
+                session->editor.reset();
+              }
+            }
+        );
+        return editor != nullptr;
+      }
+
       void finish(uint32_t status, const PortalResults& results = {}) {
         auto operation = std::move(pending);
         if (!operation) {
@@ -220,6 +259,19 @@ namespace xdpu {
                     && operation->result->status == BridgeStatus::Success))) {
           bound = true;
         }
+        bool needsEditor = false;
+        if (status == 0 && operation->kind == Kind::Bind) {
+          requestedIds.clear();
+          for (const auto& shortcut : operation->shortcuts) {
+            requestedIds.push_back(shortcut.id);
+          }
+          if (operation->result && !operation->result->credential.empty()) {
+            const auto& boundShortcuts = operation->result->shortcuts;
+            needsEditor = std::ranges::any_of(requestedIds, [&](const auto& id) {
+              return std::ranges::find(boundShortcuts, id, &GlobalShortcut::id) == boundShortcuts.end();
+            });
+          }
+        }
         try {
           operation->response->returnResults(status, results);
         } catch (const sdbus::Error&) {
@@ -228,6 +280,9 @@ namespace xdpu {
         auto pendingChanges = std::exchange(deferredChanges, std::nullopt);
         if (status == 0 && bound && pendingChanges) {
           changes(std::move(*pendingChanges));
+        }
+        if (needsEditor) {
+          (void)openEditor();
         }
         const auto handle = operation->handle;
         portal.defer([owner = &portal, handle, request = std::shared_ptr(std::move(operation->request))] {
@@ -240,6 +295,10 @@ namespace xdpu {
           return;
         }
         finish(2);
+        if (editor) {
+          editor->terminate();
+          editor.reset();
+        }
         if (bridge) {
           bridge->close();
         }
@@ -592,12 +651,22 @@ namespace xdpu {
                       })
                       .withInputParamNames("handle", "session_handle")
                       .withOutputParamNames("response", "results"),
+                  sdbus::registerMethod("ConfigureShortcuts")
+                      .implementedAs([this](const sdbus::ObjectPath& path, const std::string&, const PortalResults&) {
+                        const auto session = lookup(path);
+                        if (!session->openEditor()) {
+                          throw failure("The shortcut editor is unavailable");
+                        }
+                      })
+                      .withInputParamNames("session_handle", "parent_window", "options"),
                   sdbus::registerSignal("Activated")
                       .withParameters<sdbus::ObjectPath, std::string, uint64_t, PortalResults>(),
                   sdbus::registerSignal("Deactivated")
                       .withParameters<sdbus::ObjectPath, std::string, uint64_t, PortalResults>(),
                   sdbus::registerSignal("ShortcutsChanged").withParameters<sdbus::ObjectPath, Shortcuts>(),
-                  sdbus::registerProperty("version").withGetter([] { return uint32_t{1}; })
+                  sdbus::registerProperty("version").withGetter([] {
+                    return uint32_t{editorCommand().empty() ? 1U : 2U};
+                  })
               )
               .forInterface(kInterface, sdbus::return_slot);
     }

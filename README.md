@@ -4,20 +4,20 @@ An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend f
 
 ## Supported interfaces
 
-- `org.freedesktop.impl.portal.GlobalShortcuts` (version 1)
+- `org.freedesktop.impl.portal.GlobalShortcuts` (version 2 when the shortcut editor is installed)
 - `org.freedesktop.impl.portal.InputCapture` (version 2)
 - `org.freedesktop.impl.portal.ScreenCast`
 - `org.freedesktop.impl.portal.Screenshot`
 
 ## Global shortcuts
 
-The GlobalShortcuts backend implements version 1: keyboard shortcut registration, listing, activation and release signals, and notifications when bindings change. Applications use [org.freedesktop.portal.GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) through `xdg-desktop-portal`. Bindings are edited in Umbriel's TOML configuration; the version 2 `ConfigureShortcuts` method and an interactive shortcut editor are unsupported.
+The GlobalShortcuts backend supports keyboard shortcut registration, listing, activation and release signals, and notifications when bindings change. Applications use [org.freedesktop.portal.GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) through `xdg-desktop-portal`. With the graphical editor installed, the backend supports version 2 `ConfigureShortcuts`. An editor opens after approval of newly registered unassigned shortcuts. Open **Global Shortcuts** from an application launcher, or run `umbriel global-shortcuts-configure`, to manage approved shortcuts grouped by application. Review proposed changes in the compositor before they are saved.
 
-Requires an Umbriel build providing version 1 of `umbriel_global_shortcuts_manager_v1`. This private bridge version is independent of the D-Bus interface version. On compositor builds without this bridge, GlobalShortcuts requests fail while the other portal interfaces remain available.
+Requires an Umbriel build providing version 1 of `umbriel_global_shortcuts_manager_v1`. The graphical editor additionally requires the `global-shortcuts-configure` and `global-shortcuts-edit` IPC commands. This private bridge version is independent of the D-Bus interface version. On compositor builds without this bridge, GlobalShortcuts requests fail while the other portal interfaces remain available.
 
 Umbriel asks for physical approval before registering new shortcut IDs. Review the application label, shortcut IDs, descriptions, and candidate chords; the application label is unverified. Press Enter on a physical keyboard to advance through review pages, then press Enter again on the final page to approve and remember the request. Another non-modifier physical key or a pointer click cancels. Virtual keyboards and emulated input cannot approve. Each session allows one bind attempt, so retry with a new session after cancellation or failure.
 
-Set overrides in **Umbriel's configuration file**:
+For overrides that take precedence over the graphical editor, use **Umbriel's configuration file**:
 
 ```toml
 [global_shortcuts."org.example.App"]

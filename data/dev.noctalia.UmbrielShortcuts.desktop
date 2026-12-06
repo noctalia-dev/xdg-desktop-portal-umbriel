@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Global Shortcuts
+Comment=Manage keyboard shortcuts registered by applications
+Exec=umbriel global-shortcuts-configure
+Icon=preferences-desktop-keyboard
+Categories=Settings;DesktopSettings;
+Terminal=false

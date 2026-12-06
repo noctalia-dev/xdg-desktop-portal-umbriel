@@ -128,7 +128,7 @@ namespace {
           .onInterface("org.freedesktop.DBus.Properties")
           .withArguments(std::string{kInterface}, std::string{"version"})
           .storeResultsTo(version);
-      require(version.get<uint32_t>() == 1, "expected GlobalShortcuts version 1");
+      require(version.get<uint32_t>() == 1 || version.get<uint32_t>() == 2, "expected GlobalShortcuts version 1 or 2");
       std::string sender = m_bus->getUniqueName();
       require(sender.starts_with(':'), "unexpected unique D-Bus name");
       sender.erase(0, 1);

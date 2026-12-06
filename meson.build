@@ -74,6 +74,7 @@ endforeach
 
 conf_data = configuration_data()
 conf_data.set('libexecdir', get_option('prefix') / get_option('libexecdir'))
+conf_data.set('shortcuteditor', get_option('picker') ? get_option('prefix') / get_option('bindir') / 'umbriel-global-shortcuts-editor' : '')
 conf_data.set('pickerassetsdir', get_option('prefix') / get_option('datadir') / 'xdg-desktop-portal-umbriel' / 'assets')
 
 defaults_h = configure_file(
@@ -175,7 +176,7 @@ if get_option('tests')
     link_args: ['-Wl,--wrap=renameat'],
   )
   dbus_session_config = meson.project_source_root() / 'tests/dbus-session.conf'
-  test('global-shortcuts-portal', find_program('dbus-run-session'), args: ['--config-file=' + dbus_session_config, '--', global_shortcuts_portal_test])
+  test('global-shortcuts-portal', find_program('dbus-run-session'), args: ['--config-file=' + dbus_session_config, '--', global_shortcuts_portal_test], env: ['UMBRIEL_SHORTCUTS_EDITOR='])
 
   daemon_shutdown_test = executable(
     'daemon-shutdown-test',
@@ -271,6 +272,16 @@ if get_option('picker')
     install: true,
     install_dir: get_option('libexecdir'),
   )
+  executable(
+    'umbriel-global-shortcuts-editor',
+    files('src/shortcuts/main.cpp', 'src/shortcuts/editor_ipc.cpp', 'src/picker/decoration.cpp',
+          'src/picker/main_loop.cpp', 'src/picker/theme.cpp') + [xdg_decoration_h, xdg_decoration_c, defaults_h],
+    include_directories: [include_directories('src'), include_directories('.')],
+    dependencies: [noctalia_ui_dep, nlohmann_json_dep, wayland_client_dep],
+    install: true,
+    install_dir: get_option('bindir'),
+  )
+  install_data('data/dev.noctalia.UmbrielShortcuts.desktop', install_dir: get_option('datadir') / 'applications')
   # The glyph font and its metadata, which the renderer loads at startup.
   install_subdir(noctalia_ui_assets_dir / 'fonts', install_dir: get_option('datadir') / 'xdg-desktop-portal-umbriel' / 'assets')
 endif
