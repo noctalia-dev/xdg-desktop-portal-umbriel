@@ -281,7 +281,6 @@ if get_option('picker')
     install: true,
     install_dir: get_option('bindir'),
   )
-  install_data('data/dev.noctalia.UmbrielShortcuts.desktop', install_dir: get_option('datadir') / 'applications')
   # The glyph font and its metadata, which the renderer loads at startup.
   install_subdir(noctalia_ui_assets_dir / 'fonts', install_dir: get_option('datadir') / 'xdg-desktop-portal-umbriel' / 'assets')
 endif
