@@ -65,6 +65,30 @@ namespace xdpu {
       }
     }
 
+    void readStringList(
+        const toml::table& table, std::string_view tableName, std::string_view key, std::vector<std::string>& target
+    ) {
+      const toml::node* node = table[tableName][key].node();
+      if (node == nullptr) {
+        return;
+      }
+      if (const auto value = node->value<std::string>()) {
+        if (!value->empty()) {
+          target = {*value};
+        }
+        return;
+      }
+      if (const auto* array = node->as_array()) {
+        std::vector<std::string> items;
+        for (const toml::node& element : *array) {
+          if (const auto value = element.value<std::string>(); value && !value->empty()) {
+            items.push_back(*value);
+          }
+        }
+        target = std::move(items);
+      }
+    }
+
     void readInt(const toml::table& table, std::string_view tableName, std::string_view key, int& target) {
       if (const auto value = table[tableName][key].value<int64_t>()) {
         if (*value >= std::numeric_limits<int>::min() && *value <= std::numeric_limits<int>::max()) {
@@ -89,6 +113,7 @@ namespace xdpu {
 
       readString(table, "screencast", "chooser_cmd", config.screencast.chooserCmd);
       readInt(table, "screencast", "max_fps", config.screencast.maxFps);
+      readStringList(table, "screencast", "default_monitor", config.screencast.defaultMonitors);
 
       readString(table, "screenshot", "cmd", config.screenshot.cmd);
       readString(table, "screenshot", "color_pick_cmd", config.screenshot.colorPickCmd);
