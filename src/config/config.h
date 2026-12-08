@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace xdpu {
 
@@ -13,6 +14,7 @@ namespace xdpu {
     struct Screencast {
       std::string chooserCmd = XDPU_DEFAULT_CHOOSER_CMD;
       int maxFps = 0;
+      std::vector<std::string> defaultMonitors;
 
       bool operator==(const Screencast&) const = default;
     } screencast;

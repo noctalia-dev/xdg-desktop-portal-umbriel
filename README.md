@@ -117,7 +117,7 @@ A dev shell is also available via `nix develop`.
 
 ## Share picker
 
-The picker shows screen and window thumbnails in a responsive grid. Click a card and choose **Share**; requests that allow multiple sources support clicking cards to select or deselect them, including across tabs. Single-source requests open with Umbriel's focused screen selected (or the only screen, when focus is unknown), so Enter shares it. Space toggles a focused card in multiple-selection mode, Enter shares, and Escape cancels.
+The picker shows screen and window thumbnails in a responsive grid. Click a card and choose **Share**; requests that allow multiple sources support clicking cards to select or deselect them, including across tabs. Single-source requests open with `screencast.default_monitor` selected when configured and connected, otherwise Umbriel's focused screen (or the only screen, when focus is unknown), so Enter shares it. Space toggles a focused card in multiple-selection mode, Enter shares, and Escape cancels.
 
 The picker draws with [noctalia-ui](https://github.com/noctalia-dev/noctalia), Noctalia's native Wayland and OpenGL ES toolkit, copied into `lib/`. It asks Umbriel for server-side decorations, so Umbriel owns the title bar, border, and corner clipping. Colors and corner radius follow Umbriel's live `[colors]` and `appearance.corner_radius` over its IPC socket; without the socket the picker uses Noctalia's default dark palette. The glyph font is installed to `share/xdg-desktop-portal-umbriel/assets`; `UMBRIEL_PICKER_ASSETS_DIR` overrides the location, for example `lib/assets` when running from the build tree.
 
@@ -131,10 +131,20 @@ The config file lives at `$XDG_CONFIG_HOME/xdg-desktop-portal-umbriel/config.tom
 [screencast]
 chooser_cmd = "/usr/local/libexec/umbriel-share-picker"
 max_fps = 0
+default_monitor = ""
 
 [screenshot]
 cmd = ""
 color_pick_cmd = ""
+```
+
+`default_monitor` takes a Wayland output name (such as `"DP-1"`) or a priority list (such as `["DP-2", "DP-4"]`) and preselects the first connected monitor in the share picker for single-source requests.
+
+To skip the picker and always share a fixed monitor without prompting, point `chooser_cmd` at an inline shell command (run via `sh -c`):
+
+```toml
+[screencast]
+chooser_cmd = "echo '{\"selections\":[{\"kind\":\"monitor\",\"output\":\"DP-1\"}]}'"
 ```
 
 ## Screencast cursor modes
