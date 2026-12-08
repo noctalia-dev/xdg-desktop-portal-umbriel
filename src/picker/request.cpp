@@ -63,6 +63,8 @@ namespace xdpu::picker {
         }
       }
 
+      request.showRegion = request.showMonitors && jsonBool(root, "region");
+
       const auto outputs = root.find("outputs");
       if (outputs != root.end() && outputs->is_array()) {
         for (const json& output : *outputs) {

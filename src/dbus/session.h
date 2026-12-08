@@ -57,6 +57,9 @@ namespace xdpu {
       int32_t y = 0;
       int32_t width = 0;
       int32_t height = 0;
+      // A monitor selection limited to this rectangle of its output. x, y, width, and height above then give
+      // the rectangle in layout coordinates.
+      std::optional<CaptureRegion> region;
     };
 
     struct StreamResult {

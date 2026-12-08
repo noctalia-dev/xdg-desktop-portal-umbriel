@@ -71,6 +71,50 @@ namespace xdpu {
       return result;
     }
 
+    // `crop` is in the output's logical coordinates.
+    std::optional<Thumbnail> croppedThumbnail(
+        const Capture& capture, uint32_t width, uint32_t height, uint32_t format, uint32_t transform,
+        const PreviewCrop& crop, int32_t logicalWidth, int32_t logicalHeight
+    ) {
+      if (logicalWidth <= 0 || logicalHeight <= 0 || crop.width <= 0 || crop.height <= 0) {
+        return std::nullopt;
+      }
+      const bool swapAxes = (transform & 1U) != 0;
+      const double displayWidth = swapAxes ? height : width;
+      const double displayHeight = swapAxes ? width : height;
+      const double scaleX = displayWidth / logicalWidth;
+      const double scaleY = displayHeight / logicalHeight;
+      const double left = std::clamp(crop.x * scaleX, 0.0, displayWidth - 1.0);
+      const double top = std::clamp(crop.y * scaleY, 0.0, displayHeight - 1.0);
+      const double cropWidth = std::clamp((crop.x + crop.width) * scaleX, left + 1.0, displayWidth) - left;
+      const double cropHeight = std::clamp((crop.y + crop.height) * scaleY, top + 1.0, displayHeight) - top;
+      const double scale = std::min(1.0, 512.0 / std::max(cropWidth, cropHeight));
+      const int w = std::max(1, static_cast<int>(cropWidth * scale));
+      const int h = std::max(1, static_cast<int>(cropHeight * scale));
+      const size_t stride = static_cast<size_t>(w) * 4;
+      Thumbnail result{.width = w, .height = h, .rgba = std::vector<uint8_t>(stride * h)};
+      const bool bgr = format == DRM_FORMAT_XBGR8888 || format == DRM_FORMAT_ABGR8888;
+      const auto* pixels = static_cast<const uint32_t*>(capture.mapping);
+      const auto lastX = static_cast<int32_t>(displayWidth) - 1;
+      const auto lastY = static_cast<int32_t>(displayHeight) - 1;
+      for (int y = 0; y < h; ++y) {
+        auto* row = result.rgba.data() + static_cast<size_t>(y) * stride;
+        const auto dy = std::min(static_cast<int32_t>(top + (y + 0.5) * cropHeight / h), lastY);
+        for (int x = 0; x < w; ++x) {
+          const auto dx = std::min(static_cast<int32_t>(left + (x + 0.5) * cropWidth / w), lastX);
+          const auto [u, v] =
+              displayToBuffer(dx, dy, static_cast<int32_t>(width), static_cast<int32_t>(height), transform);
+          const uint32_t pixel = pixels[static_cast<size_t>(v) * width + static_cast<size_t>(u)];
+          auto* rgba = row + static_cast<size_t>(x) * 4;
+          rgba[0] = (pixel >> (bgr ? 0 : 16)) & 0xff;
+          rgba[1] = (pixel >> 8) & 0xff;
+          rgba[2] = (pixel >> (bgr ? 16 : 0)) & 0xff;
+          rgba[3] = 0xff;
+        }
+      }
+      return result;
+    }
+
     bool finishCaptureCleanup(Loop& loop, WaylandContext& wayland) {
       // Capture destruction only queues protocol requests. Keep dispatching until
       // the compositor has processed them, rather than parking an active capture
@@ -103,8 +147,10 @@ namespace xdpu {
       return sync.done;
     }
 
-    std::optional<Thumbnail>
-    captureSource(Loop& loop, WaylandContext& wayland, const PreviewSource& source, std::stop_token stop) {
+    std::optional<Thumbnail> captureSource(
+        Loop& loop, WaylandContext& wayland, const PreviewSource& source, const std::optional<PreviewCrop>& crop,
+        std::stop_token stop
+    ) {
       Capture capture;
       std::optional<Thumbnail> result;
       bool done = false;
@@ -152,7 +198,18 @@ namespace xdpu {
             *capture.session, capture.buffer, /*damageBuffer=*/true,
             [&, width = info.bufferWidth, height = info.bufferHeight,
              format](CaptureBuffer& buffer, uint64_t, uint32_t) {
-              result = thumbnail(capture, width, height, format, buffer.transform);
+              if (crop) {
+                const auto& outputs = wayland.outputs();
+                const auto output = std::ranges::find(outputs, source.identifier, &OutputInfo::name);
+                if (output != outputs.end()) {
+                  result = croppedThumbnail(
+                      capture, width, height, format, buffer.transform, *crop, output->logicalWidth,
+                      output->logicalHeight
+                  );
+                }
+              } else {
+                result = thumbnail(capture, width, height, format, buffer.transform);
+              }
               finish();
             },
             [&](CaptureFailureReason) { finish(); }
@@ -192,6 +249,7 @@ namespace xdpu {
     const ResultsReadyCallback onResultsReady;
     std::vector<bool> started;
     std::deque<size_t> pending;
+    std::optional<std::pair<size_t, PreviewCrop>> pendingCrop;
     std::mutex mutex;
     std::condition_variable_any workAvailable;
     std::vector<PreviewResult> results;
@@ -206,14 +264,21 @@ namespace xdpu {
       std::unique_ptr<WaylandContext> wayland;
       while (!stop.stop_requested()) {
         size_t index = 0;
+        std::optional<PreviewCrop> crop;
         {
           std::unique_lock lock(mutex);
-          if (!workAvailable.wait(lock, stop, [this] { return !pending.empty(); })) {
+          if (!workAvailable.wait(lock, stop, [this] { return !pending.empty() || pendingCrop; })) {
             break;
           }
-          index = pending.front();
-          pending.pop_front();
-          started[index] = true;
+          if (pendingCrop) {
+            index = pendingCrop->first;
+            crop = pendingCrop->second;
+            pendingCrop.reset();
+          } else {
+            index = pending.front();
+            pending.pop_front();
+            started[index] = true;
+          }
         }
         std::optional<Thumbnail> thumbnail;
         try {
@@ -223,7 +288,7 @@ namespace xdpu {
             wayland = std::make_unique<WaylandContext>(*loop);
           }
           if (!stop.stop_requested() && wayland->connected()) {
-            thumbnail = captureSource(*loop, *wayland, sources[index], stop);
+            thumbnail = captureSource(*loop, *wayland, sources[index], crop, stop);
             // All Capture members have now been destroyed. Flush and drain
             // their destruction before publishing the thumbnail or idling.
             if (!wayland->connected() || !finishCaptureCleanup(*loop, *wayland)) {
@@ -235,7 +300,7 @@ namespace xdpu {
         }
         {
           std::scoped_lock lock(mutex);
-          results.push_back({index, std::move(thumbnail)});
+          results.push_back({.index = index, .thumbnail = std::move(thumbnail), .crop = crop});
         }
         if (onResultsReady) {
           onResultsReady();
@@ -266,6 +331,15 @@ namespace xdpu {
     if (!m_impl->pending.empty()) {
       m_impl->workAvailable.notify_one();
     }
+  }
+
+  void Previews::requestCrop(size_t index, PreviewCrop crop) {
+    std::scoped_lock lock(m_impl->mutex);
+    if (index >= m_impl->sources.size() || !m_impl->sources[index].monitor) {
+      return;
+    }
+    m_impl->pendingCrop.emplace(index, crop);
+    m_impl->workAvailable.notify_one();
   }
 
   void Previews::stop() { m_impl->worker.request_stop(); }

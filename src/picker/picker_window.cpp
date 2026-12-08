@@ -65,7 +65,7 @@ namespace xdpu::picker {
   class SourceCard final : public Flex {
   public:
     SourceCard(
-        bool monitor, const std::string& title, const std::string& subtitle, const std::string& detail,
+        const std::string& glyph, const std::string& title, const std::string& subtitle, const std::string& detail,
         std::function<void()> pressed, std::function<void()> focused
     ) {
       setDirection(FlexDirection::Vertical);
@@ -85,7 +85,7 @@ namespace xdpu::picker {
           ui::column(
               {.align = FlexAlign::Center, .gap = Style::spaceSm},
               ui::glyph({
-                  .glyph = monitor ? "device-desktop" : "app-window",
+                  .glyph = glyph,
                   .glyphSize = 32.0F,
                   .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
               }),
@@ -356,8 +356,19 @@ namespace xdpu::picker {
     if (m_request.showWindows) {
       addSources(Kind::Window, m_request.windows.size());
     }
-    if (m_pages.size() == 2 && m_request.outputs.empty() && !m_request.windows.empty()) {
-      m_activePage = 1;
+    // The region source comes last, so monitor and window indices match the preview worker's.
+    if (m_request.showRegion && !m_request.outputs.empty() && RegionSelector::available(m_connection)) {
+      m_regionSource = m_sources.size();
+      Source region;
+      region.kind = Kind::Region;
+      m_sources.push_back(std::move(region));
+      m_pages.push_back({.kind = Kind::Region, .sources = {*m_regionSource}});
+    }
+    if (m_request.outputs.empty() && !m_request.windows.empty()) {
+      const auto windows = std::ranges::find(m_pages, Kind::Window, &Page::kind);
+      if (windows != m_pages.end()) {
+        m_activePage = static_cast<std::size_t>(windows - m_pages.begin());
+      }
     }
 
     // A single-source share most often targets the screen the user is on: preselect and focus the compositor's
@@ -378,6 +389,29 @@ namespace xdpu::picker {
       }
     }
 
+    createSurface();
+
+    if (!m_sources.empty()) {
+      std::vector<PreviewSource> sources;
+      sources.reserve(m_sources.size());
+      for (const Source& source : m_sources) {
+        if (source.kind == Kind::Region) {
+          continue;
+        }
+        sources.push_back({
+            .monitor = source.kind == Kind::Monitor,
+            .identifier = source.kind == Kind::Monitor ? m_request.outputs[source.item].name
+                                                       : m_request.windows[source.item].identifier,
+        });
+      }
+      // The worker posts to the main loop; DeferredCall::callLater is thread-safe.
+      m_previews = std::make_unique<Previews>(std::move(sources), [this] {
+        DeferredCall::callLater([this] { onPreviewResults(); });
+      });
+    }
+  }
+
+  void PickerWindow::createSurface() {
     m_surface = std::make_unique<ToplevelSurface>(m_connection);
     m_surface->setRenderContext(&m_renderer);
     m_surface->setAnimationManager(&m_animations);
@@ -399,22 +433,6 @@ namespace xdpu::picker {
              .appId = "dev.noctalia.UmbrielSharePicker"}
         )) {
       throw std::runtime_error("cannot create the picker window");
-    }
-
-    if (!m_sources.empty()) {
-      std::vector<PreviewSource> sources;
-      sources.reserve(m_sources.size());
-      for (const Source& source : m_sources) {
-        sources.push_back({
-            .monitor = source.kind == Kind::Monitor,
-            .identifier = source.kind == Kind::Monitor ? m_request.outputs[source.item].name
-                                                       : m_request.windows[source.item].identifier,
-        });
-      }
-      // The worker posts to the main loop; DeferredCall::callLater is thread-safe.
-      m_previews = std::make_unique<Previews>(std::move(sources), [this] {
-        DeferredCall::callLater([this] { onPreviewResults(); });
-      });
     }
   }
 
@@ -462,6 +480,7 @@ namespace xdpu::picker {
       source.previewDirty = source.preview != PreviewState::Loading;
     }
     m_share = nullptr;
+    m_dynamicBox = nullptr;
 
     auto root = ui::column({.align = FlexAlign::Stretch, .fill = colorSpecFromRole(ColorRole::Surface)});
     root->setAnimationManager(&m_animations);
@@ -487,16 +506,26 @@ namespace xdpu::picker {
         )
     );
 
-    if (m_pages.size() == 2) {
+    if (m_pages.size() >= 2) {
+      std::vector<ui::SegmentedOption> tabs;
+      for (const Page& page : m_pages) {
+        switch (page.kind) {
+        case Kind::Monitor:
+          tabs.push_back({.label = "Screens", .glyph = "device-desktop", .tooltip = {}});
+          break;
+        case Kind::Window:
+          tabs.push_back({.label = "Windows", .glyph = "app-window", .tooltip = {}});
+          break;
+        case Kind::Region:
+          tabs.push_back({.label = "Region", .glyph = "marquee-2", .tooltip = "Share part of a screen"});
+          break;
+        }
+      }
       root->addChild(
           ui::row(
               {.align = FlexAlign::Center, .paddingH = kPagePaddingH},
               ui::segmented({
-                  .options =
-                      std::vector<ui::SegmentedOption>{
-                          {.label = "Screens", .glyph = "device-desktop", .tooltip = {}},
-                          {.label = "Windows", .glyph = "app-window", .tooltip = {}},
-                      },
+                  .options = std::move(tabs),
                   .selectedIndex = m_activePage,
                   .onChange = [this](std::size_t index) { selectPage(index); },
               })
@@ -530,7 +559,11 @@ namespace xdpu::picker {
       footer->addChild(
           ui::row(
               {.align = FlexAlign::Center, .gap = Style::spaceSm},
-              ui::checkbox({.checked = m_dynamic, .onChange = [this](bool checked) { m_dynamic = checked; }}),
+              ui::checkbox({
+                  .out = &m_dynamicBox,
+                  .checked = m_dynamic,
+                  .onChange = [this](bool checked) { m_dynamic = checked; },
+              }),
               ui::label({.text = "Allow changing the source with Umbriel actions", .configure = plain})
           )
       );
@@ -571,6 +604,29 @@ namespace xdpu::picker {
   std::unique_ptr<Node> PickerWindow::buildPage(Page& page) {
     page.scroll = nullptr;
     page.grid = nullptr;
+    if (page.kind == Kind::Region && !m_region) {
+      auto empty = ui::column(
+          {.align = FlexAlign::Center, .justify = FlexJustify::Center, .gap = Style::spaceLg, .flexGrow = 1.0F},
+          ui::glyph({
+              .glyph = "marquee-2",
+              .glyphSize = 40.0F,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          }),
+          ui::label({
+              .text = "Drag a rectangle on any screen to share only that part.",
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .configure = plain,
+          }),
+          ui::button({
+              .text = "Select region",
+              .glyph = "crop",
+              .variant = ButtonVariant::Default,
+              .onClick = [this] { requestRegion(); },
+          })
+      );
+      page.body = empty.get();
+      return empty;
+    }
     if (page.sources.empty()) {
       auto empty = ui::column(
           {.align = FlexAlign::Center, .paddingV = 48.0F, .flexGrow = 1.0F},
@@ -601,7 +657,10 @@ namespace xdpu::picker {
     for (std::size_t index : page.sources) {
       Source& source = m_sources[index];
       auto card = std::make_unique<SourceCard>(
-          source.kind == Kind::Monitor, source.title, source.subtitle, source.detail,
+          source.kind == Kind::Monitor      ? "device-desktop"
+              : source.kind == Kind::Window ? "app-window"
+                                            : "marquee-2",
+          source.title, source.subtitle, source.detail,
           [this, index] {
             setFocusVisible(false);
             if (m_sources[index].card != nullptr) {
@@ -619,8 +678,31 @@ namespace xdpu::picker {
       grid->addChild(std::move(card));
     }
     page.grid = static_cast<CardGrid*>(scroll->content()->addChild(std::move(grid)));
-    page.body = scroll.get();
-    return scroll;
+    if (page.kind != Kind::Region) {
+      page.body = scroll.get();
+      return scroll;
+    }
+
+    auto body = ui::column({.align = FlexAlign::Stretch, .flexGrow = 1.0F});
+    body->addChild(std::move(scroll));
+    body->addChild(
+        ui::row(
+            {.align = FlexAlign::Center, .gap = Style::spaceSm, .paddingV = kGridPaddingV, .paddingH = kPagePaddingH},
+            ui::button({
+                .text = "Adjust region",
+                .glyph = "crop",
+                .variant = ButtonVariant::Default,
+                .onClick = [this] { requestRegion(); },
+            }),
+            ui::label({
+                .text = "Move or resize the rectangle, or draw a new one.",
+                .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                .configure = plain,
+            })
+        )
+    );
+    page.body = body.get();
+    return body;
   }
 
   void PickerWindow::showPreviews(Renderer& renderer) {
@@ -644,6 +726,23 @@ namespace xdpu::picker {
       return;
     }
     const Page& page = m_pages[m_activePage];
+    if (page.kind == Kind::Region) {
+      // Cropped from a fresh full-size capture, so a small region stays sharp.
+      if (m_region && !m_regionPreviewRequested) {
+        m_regionPreviewRequested = true;
+        if (const auto monitor = monitorSource(m_region->output)) {
+          m_previews->requestCrop(
+              *monitor, {.x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height}
+          );
+        } else {
+          Source& region = m_sources[*m_regionSource];
+          region.preview = PreviewState::Unavailable;
+          region.previewDirty = true;
+          m_surface->requestLayout();
+        }
+      }
+      return;
+    }
     if (page.scroll == nullptr) {
       return;
     }
@@ -676,6 +775,23 @@ namespace xdpu::picker {
       return;
     }
     for (auto& result : m_previews->takeResults()) {
+      if (result.crop) {
+        // Skips crops of a region adjusted since.
+        const bool current = m_regionSource
+            && m_region
+            && monitorSource(m_region->output) == result.index
+            && *result.crop
+                == PreviewCrop{
+                    .x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height
+                };
+        if (current) {
+          Source& region = m_sources[*m_regionSource];
+          region.preview = result.thumbnail ? PreviewState::Ready : PreviewState::Unavailable;
+          region.thumbnail = std::move(result.thumbnail);
+          region.previewDirty = true;
+        }
+        continue;
+      }
       Source& source = m_sources[result.index];
       source.preview = result.thumbnail ? PreviewState::Ready : PreviewState::Unavailable;
       source.thumbnail = std::move(result.thumbnail);
@@ -683,11 +799,18 @@ namespace xdpu::picker {
     }
     // The worker is idle again: the next layout hands it whatever scrolled into view meanwhile.
     m_requestedPreviews.clear();
-    m_surface->requestLayout();
+    if (m_surface) {
+      m_surface->requestLayout();
+    }
   }
 
   void PickerWindow::selectPage(std::size_t page) {
     if (page >= m_pages.size() || page == m_activePage) {
+      return;
+    }
+    // Without a region yet, the Region tab goes straight to drawing one.
+    if (m_pages[page].kind == Kind::Region && !m_region) {
+      requestRegion();
       return;
     }
     m_activePage = page;
@@ -769,9 +892,25 @@ namespace xdpu::picker {
     if (m_share != nullptr) {
       m_share->setEnabled(anySelected());
     }
+    // A region share is fixed: target actions replace whole outputs or windows.
+    if (m_dynamicBox != nullptr) {
+      m_dynamicBox->setEnabled(!regionSelected());
+    }
   }
 
   bool PickerWindow::anySelected() const { return std::ranges::any_of(m_sources, &Source::selected); }
+
+  bool PickerWindow::regionSelected() const { return m_regionSource && m_sources[*m_regionSource].selected; }
+
+  std::optional<std::size_t> PickerWindow::monitorSource(const std::string& output) const {
+    for (std::size_t index = 0; index < m_sources.size(); ++index) {
+      const Source& source = m_sources[index];
+      if (source.kind == Kind::Monitor && m_request.outputs[source.item].name == output) {
+        return index;
+      }
+    }
+    return std::nullopt;
+  }
 
   void PickerWindow::themeChanged(const UmbrielTheme& theme) {
     if (m_responding) {
@@ -781,10 +920,19 @@ namespace xdpu::picker {
     if (applyThemeGlobals(theme)) {
       m_rebuildRequested = true;
     }
-    m_surface->requestLayout();
+    if (m_surface) {
+      m_surface->requestLayout();
+    }
   }
 
   void PickerWindow::pointer(const PointerEvent& event) {
+    if (m_selector) {
+      m_selector->pointer(event);
+      if (m_selector->finished()) {
+        endRegionSelection();
+      }
+      return;
+    }
     if (!m_surface || event.surface != m_surface->wlSurface()) {
       return;
     }
@@ -819,6 +967,13 @@ namespace xdpu::picker {
   }
 
   void PickerWindow::keyboard(const KeyboardEvent& event) {
+    if (m_selector) {
+      m_selector->keyboard(event);
+      if (m_selector->finished()) {
+        endRegionSelection();
+      }
+      return;
+    }
     if (!m_surface || m_responding) {
       return;
     }
@@ -867,20 +1022,108 @@ namespace xdpu::picker {
         if (!source.selected || source.kind != kind || (!m_request.multiple && !selections.empty())) {
           continue;
         }
-        if (kind == Kind::Monitor) {
+        switch (kind) {
+        case Kind::Monitor:
           selections.push_back({{"kind", "monitor"}, {"output", m_request.outputs[source.item].name}});
-        } else {
+          break;
+        case Kind::Window:
           selections.push_back({{"kind", "window"}, {"identifier", m_request.windows[source.item].identifier}});
+          break;
+        case Kind::Region:
+          if (m_region) {
+            selections.push_back({
+                {"kind", "region"},
+                {"output", m_region->output},
+                {"x", m_region->x},
+                {"y", m_region->y},
+                {"width", m_region->width},
+                {"height", m_region->height},
+            });
+          }
+          break;
         }
       }
     };
     append(Kind::Monitor);
     append(Kind::Window);
+    append(Kind::Region);
     json response{{"selections", std::move(selections)}};
     if (!m_request.multiple) {
-      response["dynamic"] = m_dynamic;
+      response["dynamic"] = m_dynamic && !regionSelected();
     }
     respond(response.dump());
+  }
+
+  void PickerWindow::requestRegion() {
+    if (m_responding || m_selector || m_regionTransition || !m_regionSource) {
+      return;
+    }
+    // The request comes from a control's handler: tear the scene down outside it.
+    m_regionTransition = true;
+    DeferredCall::callLater([this] { beginRegionSelection(); });
+  }
+
+  void PickerWindow::beginRegionSelection() {
+    m_regionTransition = false;
+    if (m_responding || m_selector) {
+      return;
+    }
+    closeSurface();
+    try {
+      std::vector<std::string> outputs;
+      outputs.reserve(m_request.outputs.size());
+      for (const OutputItem& output : m_request.outputs) {
+        outputs.push_back(output.name);
+      }
+      m_selector = std::make_unique<RegionSelector>(m_connection, outputs, m_region);
+    } catch (const std::exception& error) {
+      std::println(stderr, "umbriel-share-picker: cannot select a region: {}", error.what());
+      createSurface();
+    }
+  }
+
+  void PickerWindow::endRegionSelection() {
+    if (!m_selector || m_regionTransition) {
+      return;
+    }
+    // Called from the selector's input handling: replace it once that returns.
+    m_regionTransition = true;
+    DeferredCall::callLater([this] {
+      m_regionTransition = false;
+      if (!m_selector) {
+        return;
+      }
+      const std::optional<OutputRegion> result = m_selector->result();
+      m_selector.reset();
+      if (m_responding) {
+        return;
+      }
+      if (result) {
+        m_region = result;
+        m_regionPreviewRequested = false;
+        updateRegionSource();
+        for (std::size_t index = 0; index < m_sources.size(); ++index) {
+          if (index == *m_regionSource || !m_request.multiple) {
+            m_sources[index].selected = index == *m_regionSource;
+          }
+        }
+        m_activePage =
+            static_cast<std::size_t>(std::ranges::find(m_pages, Kind::Region, &Page::kind) - m_pages.begin());
+        m_restoreFocus = m_regionSource;
+      }
+      createSurface();
+    });
+  }
+
+  void PickerWindow::updateRegionSource() {
+    Source& source = m_sources[*m_regionSource];
+    const auto output = std::ranges::find(m_request.outputs, m_region->output, &OutputItem::name);
+    source.title = std::format("Region of {}", output != m_request.outputs.end() ? output->title : m_region->output);
+    source.subtitle = output != m_request.outputs.end() ? output->description : std::string{};
+    source.detail = std::format("{} × {} at {}, {}", m_region->width, m_region->height, m_region->x, m_region->y);
+    source.preview = PreviewState::Loading;
+    source.thumbnail.reset();
+    source.previewDirty = false;
   }
 
   void PickerWindow::cancel() { respond(json{{"selections", json::array()}}.dump()); }
@@ -898,6 +1141,7 @@ namespace xdpu::picker {
   }
 
   void PickerWindow::closeSurface() {
+    m_selector.reset();
     if (!m_surface) {
       return;
     }
@@ -913,6 +1157,7 @@ namespace xdpu::picker {
       page = Page{.kind = page.kind, .sources = std::move(page.sources)};
     }
     m_share = nullptr;
+    m_dynamicBox = nullptr;
     m_surface.reset();
   }
 

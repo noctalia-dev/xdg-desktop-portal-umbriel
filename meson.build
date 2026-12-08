@@ -44,6 +44,7 @@ protocols = {
   'xdg-output-unstable-v1':       wp_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
   'umbriel-input-capture-v1':     meson.current_source_dir() / 'protocols/umbriel-input-capture-v1.xml',
   'umbriel-global-shortcuts-v1':  meson.current_source_dir() / 'protocols/umbriel-global-shortcuts-v1.xml',
+  'umbriel-output-region-capture-v1': meson.current_source_dir() / 'protocols/umbriel-output-region-capture-v1.xml',
 }
 
 protocol_sources = []
@@ -254,6 +255,20 @@ if get_option('picker')
     output: 'xdg-decoration-unstable-v1-protocol.c',
     command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
   )
+  # The region selector's overlay surfaces.
+  layer_shell_xml = meson.current_source_dir() / 'protocols/wlr-layer-shell-unstable-v1.xml'
+  layer_shell_h = custom_target(
+    'wlr-layer-shell-unstable-v1-client-protocol.h',
+    input: layer_shell_xml,
+    output: 'wlr-layer-shell-unstable-v1-client-protocol.h',
+    command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+  )
+  layer_shell_c = custom_target(
+    'wlr-layer-shell-unstable-v1-protocol.c',
+    input: layer_shell_xml,
+    output: 'wlr-layer-shell-unstable-v1-protocol.c',
+    command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+  )
   executable(
     'umbriel-share-picker',
     files(
@@ -262,13 +277,16 @@ if get_option('picker')
       'src/picker/main_loop.cpp',
       'src/picker/picker_window.cpp',
       'src/picker/previews.cpp',
+      'src/picker/region_selector.cpp',
       'src/picker/request.cpp',
       'src/picker/theme.cpp',
       'src/wayland/wayland.cpp',
       'src/loop/loop.cpp',
-    ) + protocol_headers + picker_protocol_code + [xdg_decoration_h, xdg_decoration_c, defaults_h],
+    ) + protocol_headers + picker_protocol_code + [xdg_decoration_h, xdg_decoration_c, layer_shell_h, layer_shell_c,
+                                                   defaults_h],
     include_directories: [include_directories('src'), include_directories('.')],
-    dependencies: [noctalia_ui_dep, nlohmann_json_dep, wayland_client_dep, libdrm_dep, dependency('threads')],
+    dependencies: [noctalia_ui_dep, nlohmann_json_dep, wayland_client_dep, libdrm_dep, cairo_dep,
+                   dependency('threads')],
     install: true,
     install_dir: get_option('libexecdir'),
   )

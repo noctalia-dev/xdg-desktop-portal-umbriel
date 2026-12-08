@@ -25,6 +25,8 @@ namespace xdpu::picker {
     bool multiple = false;
     bool showMonitors = false;
     bool showWindows = false;
+    // The portal accepts a "region" selection: an output and a rectangle in its logical coordinates.
+    bool showRegion = false;
     std::vector<OutputItem> outputs;
     std::vector<WindowItem> windows;
   };

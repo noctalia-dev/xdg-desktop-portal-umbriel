@@ -1,6 +1,7 @@
 #pragma once
 
 #include "picker/previews.h"
+#include "picker/region_selector.h"
 #include "picker/request.h"
 #include "picker/theme.h"
 #include "render/scene/input_dispatcher.h"
@@ -14,6 +15,7 @@
 
 class AnimationManager;
 class Button;
+class Checkbox;
 class Flex;
 class Node;
 class RenderContext;
@@ -29,8 +31,9 @@ namespace xdpu::picker {
   class CardGrid;
   class SourceCard;
 
-  // The share picker's toplevel: source cards with previews, grouped into Screens and Windows pages, and the
-  // Cancel and Share buttons. The request is answered on stdout exactly once, by sharing, cancelling, or closing.
+  // The share picker's toplevel: source cards with previews, grouped into Screens, Windows, and Region pages, and
+  // the Cancel and Share buttons. The Region page hides the window while a RegionSelector picks a rectangle, then
+  // shows it as a card. The request is answered on stdout exactly once, by sharing, cancelling, or closing.
   class PickerWindow {
   public:
     PickerWindow(
@@ -46,13 +49,13 @@ namespace xdpu::picker {
     void themeChanged(const UmbrielTheme& theme);
     void pointer(const PointerEvent& event);
     void keyboard(const KeyboardEvent& event);
-    // Unmaps and destroys the window; call after the main loop, before stopPreviews().
+    // Unmaps and destroys the window and any region overlay; call after the main loop, before stopPreviews().
     void closeSurface();
     // Joins the preview worker.
     void stopPreviews();
 
   private:
-    enum class Kind : std::uint8_t { Monitor, Window };
+    enum class Kind : std::uint8_t { Monitor, Window, Region };
     enum class PreviewState : std::uint8_t { Loading, Ready, Unavailable };
 
     struct Source {
@@ -78,6 +81,7 @@ namespace xdpu::picker {
       CardGrid* grid = nullptr;
     };
 
+    void createSurface();
     void prepare();
     void buildScene();
     std::unique_ptr<Node> buildPage(Page& page);
@@ -92,6 +96,13 @@ namespace xdpu::picker {
     void refreshCards();
     bool anySelected() const;
     void share();
+    // Hides the window and shows the region overlay on the next loop iteration.
+    void requestRegion();
+    void beginRegionSelection();
+    void endRegionSelection();
+    void updateRegionSource();
+    bool regionSelected() const;
+    std::optional<std::size_t> monitorSource(const std::string& output) const;
     void respond(const std::string& response);
 
     ShareRequest m_request;
@@ -102,12 +113,20 @@ namespace xdpu::picker {
     InputDispatcher m_dispatcher;
     std::unique_ptr<Node> m_root;
     Button* m_share = nullptr;
+    Checkbox* m_dynamicBox = nullptr;
 
     std::vector<Source> m_sources;
     std::vector<Page> m_pages;
     std::size_t m_activePage = 0;
     std::unique_ptr<Previews> m_previews;
     std::vector<std::size_t> m_requestedPreviews;
+
+    // The region source, when the request allows regions and the compositor can show the overlay.
+    std::optional<std::size_t> m_regionSource;
+    std::optional<OutputRegion> m_region;
+    std::unique_ptr<RegionSelector> m_selector;
+    bool m_regionTransition = false;
+    bool m_regionPreviewRequested = false;
 
     bool m_dynamic = false;
     bool m_responding = false;
