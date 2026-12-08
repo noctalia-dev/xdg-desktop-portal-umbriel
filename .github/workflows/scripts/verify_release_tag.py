@@ -131,14 +131,6 @@ def approved_signer(status: str, fingerprints: set[str]) -> str:
     return primary
 
 
-def project_version(source: str) -> str:
-    project = re.match(r"\s*project\((.*?)^\)", source, re.MULTILINE | re.DOTALL)
-    versions = re.findall(r"^\s*version:\s*'([^'\r\n]+)',[ \t]*$", project[1], re.MULTILINE) if project else []
-    if len(versions) != 1:
-        raise VerificationError("meson.build must begin with a project() containing one literal version")
-    return versions[0]
-
-
 def verify_tag(repository: Path, policy: Path, tag: str, expected_commit: str) -> VerifiedTag:
     if not OBJECT_ID.fullmatch(expected_commit):
         raise VerificationError("expected commit must be a full Git object ID")
@@ -158,9 +150,9 @@ def verify_tag(repository: Path, policy: Path, tag: str, expected_commit: str) -
         expected = run(git + ["rev-parse", "--verify", f"{expected_commit}^{{commit}}"], env).stdout.strip()
         if commit != expected:
             raise VerificationError("release tag no longer points to the triggering commit")
-        version = project_version(run(git + ["show", f"{commit}:meson.build"], env).stdout)
-        if tag != f"v{version}":
-            raise VerificationError("release tag does not match the commit's meson.build project version")
+        version = run(git + ["show", f"{commit}:VERSION"], env).stdout.splitlines()
+        if len(version) != 1 or not version[0] or tag != f"v{version[0]}":
+            raise VerificationError("release tag does not match the commit's VERSION")
         fingerprints = import_policy(policy, home, env)
         gpg = shutil.which("gpg")
         if gpg is None:

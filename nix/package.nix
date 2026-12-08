@@ -38,8 +38,7 @@ let
       hash = "sha256-BlyXJtAI7WqXCTT3ylww8zoG0hBxaojJnQDvdQOXJPE=";
     };
   });
-  inherit (builtins) head match readFile;
-  version = head (match ".*\n  version: '([0-9][^']+)'.*" (readFile ../meson.build));
+  version = lib.trim (builtins.readFile ../VERSION);
 in
 stdenv.mkDerivation {
   pname = "xdg-desktop-portal-umbriel";

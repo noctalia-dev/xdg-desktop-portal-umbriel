@@ -19,14 +19,15 @@ Run `lefthook install` to install the pre-commit hook. It runs `just format` whe
 
 ## Releases and signing
 
-The literal `version:` in the root `meson.build` project declaration is the canonical build version. The release tag must be `v` followed by that exact version. Replace `vX.Y.Z` below with the matching tag. Release tags must be annotated OpenPGP-signed tags made by a maintainer in [MAINTAINERS.md](MAINTAINERS.md). Valid signing subkeys bound to a listed primary fingerprint are accepted. A signed commit with a lightweight tag does not satisfy this policy.
+`VERSION` is the canonical build version and Meson reads it directly. The release tag must be `v` followed by that exact version. Release tags must be annotated OpenPGP-signed tags made by a maintainer in [MAINTAINERS.md](MAINTAINERS.md). Valid signing subkeys bound to a listed primary fingerprint are accepted. A signed commit with a lightweight tag does not satisfy this policy.
 
 Merge the release workflow, verifier and signing policy into the default branch before releasing. After committing the intended version, create, verify and push the signed tag locally:
 
 ```sh
-git -c gpg.format=openpgp tag -s vX.Y.Z -m "Release vX.Y.Z"
-git verify-tag vX.Y.Z
-git push origin vX.Y.Z
+version=$(<VERSION)
+git -c gpg.format=openpgp tag -s "v$version" -m "xdg-desktop-portal-umbriel v$version"
+git verify-tag "v$version"
+git push origin "v$version"
 ```
 
 The verification job reads `MAINTAINERS.md`, `.github/release_keys/` and the verifier from the default branch, independently of the tagged source. It checks the signature, tag name, version and triggering commit before publication. The publication job checks out that verified commit and refuses a changed remote tag object before creating the GitHub release with generated notes. The workflow never creates or moves tags. The `gh release create --verify-tag` option checks tag existence; the separate verification job checks the OpenPGP signature.
