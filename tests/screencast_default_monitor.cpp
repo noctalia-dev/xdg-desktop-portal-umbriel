@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <print>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -16,8 +17,7 @@
 namespace {
   void require(bool condition, const char* message) {
     if (!condition) {
-      std::println(stderr, "{}", message);
-      std::exit(EXIT_FAILURE);
+      throw std::runtime_error(message);
     }
   }
 
@@ -34,7 +34,6 @@ namespace {
       const char* created = mkdtemp(pattern.data());
       require(created != nullptr, "mkdtemp failed");
       root = created;
-      require(setenv("XDG_CONFIG_HOME", root.c_str(), 1) == 0, "setenv XDG_CONFIG_HOME failed");
     }
 
     ~TempConfigHome() {
@@ -63,6 +62,7 @@ namespace {
 
   void testConfigLoading() {
     TempConfigHome env;
+    require(setenv("XDG_CONFIG_HOME", env.root.c_str(), 1) == 0, "setenv XDG_CONFIG_HOME failed");
 
     const xdpu::Config missing = xdpu::loadConfig();
     require(missing.screencast.defaultMonitors.empty(), "default_monitor should default to empty");
@@ -110,26 +110,8 @@ default_monitor = 42
 
   void testChooserJsonDefaultFlag() {
     const std::vector<xdpu::OutputInfo> outputs{
-        {.name = "DP-1",
-         .description = "Primary",
-         .width = 2560,
-         .height = 1440,
-         .x = 0,
-         .y = 0,
-         .logicalX = 100,
-         .logicalY = 200,
-         .logicalWidth = 1280,
-         .logicalHeight = 720},
-        {.name = "HDMI-A-1",
-         .description = "Secondary",
-         .width = 1920,
-         .height = 1080,
-         .x = 2560,
-         .y = 0,
-         .logicalX = 0,
-         .logicalY = 0,
-         .logicalWidth = 0,
-         .logicalHeight = 0},
+        {.name = "DP-1", .description = "Primary"},
+        {.name = "HDMI-A-1", .description = "Secondary"},
     };
     const std::vector<xdpu::ToplevelInfo> toplevels{
         {.identifier = "win-1", .appId = "org.example.App", .title = "Example"},
@@ -164,7 +146,12 @@ default_monitor = 42
 } // namespace
 
 int main() {
-  testConfigLoading();
-  testChooserJsonDefaultFlag();
+  try {
+    testConfigLoading();
+    testChooserJsonDefaultFlag();
+  } catch (const std::exception& error) {
+    std::println(stderr, "{}", error.what());
+    return EXIT_FAILURE;
+  }
   return EXIT_SUCCESS;
 }

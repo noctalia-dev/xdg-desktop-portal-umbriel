@@ -19,15 +19,21 @@ int main() {
     "multiple": false,
     "types": ["monitor", "window"],
     "outputs": [
-      {"name": "DP-1", "title": "DP-1", "description": "Primary", "width": 2560, "height": 1440, "focused": false, "default": true},
-      {"name": "HDMI-A-1", "title": "HDMI-A-1", "description": "Secondary", "width": 1920, "height": 1080, "focused": true, "default": false}
+      {"name": "DP-1", "focused": true, "default": false},
+      {"name": "HDMI-A-1", "focused": false, "default": true}
     ],
     "windows": []
   })");
   require(withDefault.outputs.size() == 2, "expected two parsed outputs");
-  require(withDefault.outputs[0].isDefault && !withDefault.outputs[0].focused, "default flag mismatch");
-  require(!withDefault.outputs[1].isDefault && withDefault.outputs[1].focused, "focused flag mismatch");
-  require(initialSelectedOutput(withDefault) == 0U, "default monitor should win over focused output");
+  require(!withDefault.outputs[0].isDefault && withDefault.outputs[0].focused, "focused flag mismatch");
+  require(withDefault.outputs[1].isDefault && !withDefault.outputs[1].focused, "default flag mismatch");
+  require(initialSelectedOutput(withDefault) == 1U, "default monitor should win over an earlier focused output");
+
+  const auto defaultFirst = parseRequest(R"({
+    "types": ["monitor"],
+    "outputs": [{"name": "DP-1", "default": true}, {"name": "HDMI-A-1", "focused": true}]
+  })");
+  require(initialSelectedOutput(defaultFirst) == 0U, "a later focused output must not override the default");
 
   const auto focusedOnly = parseRequest(R"({
     "multiple": false,
