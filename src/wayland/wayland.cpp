@@ -1215,7 +1215,7 @@ namespace xdpu {
     if ((sourceTypes & kSourceMonitor) != 0) {
       std::string_view resolvedDefault;
       for (const std::string& candidate : defaultMonitors) {
-        if (std::ranges::any_of(outputs, [&](const OutputInfo& output) { return output.name == candidate; })) {
+        if (std::ranges::contains(outputs, candidate, &OutputInfo::name)) {
           resolvedDefault = candidate;
           break;
         }
