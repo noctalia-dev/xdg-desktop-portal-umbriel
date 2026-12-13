@@ -776,7 +776,8 @@ namespace xdpu::picker {
                 == PreviewCrop{
                     .x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height
                 };
-        if (current) {
+        if (current && m_regionPreviewPending) {
+          m_regionPreviewPending = false;
           Source& region = m_sources[*m_regionSource];
           region.preview = result.thumbnail ? PreviewState::Ready : PreviewState::Unavailable;
           region.thumbnail = std::move(result.thumbnail);
@@ -1110,6 +1111,10 @@ namespace xdpu::picker {
         wl_display_roundtrip(m_connection.display());
         if (requestRegionPreview()) {
           m_regionPreviewWait.start(kRegionPreviewWait, [this] {
+            m_regionPreviewPending = false;
+            Source& region = m_sources[*m_regionSource];
+            region.preview = PreviewState::Unavailable;
+            region.previewDirty = true;
             if (!m_responding) {
               createSurface();
             }
@@ -1137,6 +1142,7 @@ namespace xdpu::picker {
     m_previews->requestCrop(
         *monitor, {.x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height}
     );
+    m_regionPreviewPending = true;
     return true;
   }
 
