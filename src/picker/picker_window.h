@@ -132,7 +132,7 @@ namespace xdpu::picker {
     bool m_regionPreviewRequested = false;
     // Holds the picker back after a selection until the region preview is captured, so it cannot show the picker.
     Timer m_regionPreviewWait;
-    bool m_regionPreviewPending = false;
+    std::optional<std::uint64_t> m_regionPreviewRequest;
 
     bool m_dynamic = false;
     bool m_responding = false;

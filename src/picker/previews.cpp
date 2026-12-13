@@ -249,7 +249,13 @@ namespace xdpu {
     const ResultsReadyCallback onResultsReady;
     std::vector<bool> started;
     std::deque<size_t> pending;
-    std::optional<std::pair<size_t, PreviewCrop>> pendingCrop;
+    struct CropRequest {
+      size_t index;
+      PreviewCrop crop;
+      std::uint64_t id;
+    };
+    std::optional<CropRequest> pendingCrop;
+    std::uint64_t nextCropRequest = 0;
     std::mutex mutex;
     std::condition_variable_any workAvailable;
     std::vector<PreviewResult> results;
@@ -265,14 +271,16 @@ namespace xdpu {
       while (!stop.stop_requested()) {
         size_t index = 0;
         std::optional<PreviewCrop> crop;
+        std::optional<std::uint64_t> cropRequest;
         {
           std::unique_lock lock(mutex);
           if (!workAvailable.wait(lock, stop, [this] { return !pending.empty() || pendingCrop; })) {
             break;
           }
           if (pendingCrop) {
-            index = pendingCrop->first;
-            crop = pendingCrop->second;
+            index = pendingCrop->index;
+            crop = pendingCrop->crop;
+            cropRequest = pendingCrop->id;
             pendingCrop.reset();
           } else {
             index = pending.front();
@@ -300,7 +308,7 @@ namespace xdpu {
         }
         {
           std::scoped_lock lock(mutex);
-          results.push_back({.index = index, .thumbnail = std::move(thumbnail), .crop = crop});
+          results.push_back({.index = index, .thumbnail = std::move(thumbnail), .cropRequest = cropRequest});
         }
         if (onResultsReady) {
           onResultsReady();
@@ -333,13 +341,15 @@ namespace xdpu {
     }
   }
 
-  void Previews::requestCrop(size_t index, PreviewCrop crop) {
+  std::optional<std::uint64_t> Previews::requestCrop(size_t index, PreviewCrop crop) {
     std::scoped_lock lock(m_impl->mutex);
     if (index >= m_impl->sources.size() || !m_impl->sources[index].monitor) {
-      return;
+      return std::nullopt;
     }
-    m_impl->pendingCrop.emplace(index, crop);
+    const std::uint64_t id = ++m_impl->nextCropRequest;
+    m_impl->pendingCrop = Impl::CropRequest{.index = index, .crop = crop, .id = id};
     m_impl->workAvailable.notify_one();
+    return id;
   }
 
   void Previews::stop() { m_impl->worker.request_stop(); }

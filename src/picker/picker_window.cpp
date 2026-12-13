@@ -767,17 +767,9 @@ namespace xdpu::picker {
       return;
     }
     for (auto& result : m_previews->takeResults()) {
-      if (result.crop) {
-        // Skips crops of a region adjusted since.
-        const bool current = m_regionSource
-            && m_region
-            && monitorSource(m_region->output) == result.index
-            && *result.crop
-                == PreviewCrop{
-                    .x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height
-                };
-        if (current && m_regionPreviewPending) {
-          m_regionPreviewPending = false;
+      if (result.cropRequest) {
+        if (m_regionSource && result.cropRequest == m_regionPreviewRequest) {
+          m_regionPreviewRequest.reset();
           Source& region = m_sources[*m_regionSource];
           region.preview = result.thumbnail ? PreviewState::Ready : PreviewState::Unavailable;
           region.thumbnail = std::move(result.thumbnail);
@@ -1111,7 +1103,7 @@ namespace xdpu::picker {
         wl_display_roundtrip(m_connection.display());
         if (requestRegionPreview()) {
           m_regionPreviewWait.start(kRegionPreviewWait, [this] {
-            m_regionPreviewPending = false;
+            m_regionPreviewRequest.reset();
             Source& region = m_sources[*m_regionSource];
             region.preview = PreviewState::Unavailable;
             region.previewDirty = true;
@@ -1129,7 +1121,13 @@ namespace xdpu::picker {
   bool PickerWindow::requestRegionPreview() {
     m_regionPreviewRequested = true;
     const auto monitor = m_previews ? monitorSource(m_region->output) : std::nullopt;
-    if (!monitor) {
+    // Cropped from a fresh full-size capture, so a small region stays sharp.
+    m_regionPreviewRequest = monitor
+        ? m_previews->requestCrop(
+              *monitor, {.x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height}
+          )
+        : std::nullopt;
+    if (!m_regionPreviewRequest) {
       Source& region = m_sources[*m_regionSource];
       region.preview = PreviewState::Unavailable;
       region.previewDirty = true;
@@ -1138,11 +1136,6 @@ namespace xdpu::picker {
       }
       return false;
     }
-    // Cropped from a fresh full-size capture, so a small region stays sharp.
-    m_previews->requestCrop(
-        *monitor, {.x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height}
-    );
-    m_regionPreviewPending = true;
     return true;
   }
 

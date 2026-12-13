@@ -27,16 +27,14 @@ namespace xdpu {
     int y = 0;
     int width = 0;
     int height = 0;
-
-    bool operator==(const PreviewCrop&) const = default;
   };
 
   struct PreviewResult {
     size_t index;
     // nullopt means capture was unavailable.
     std::optional<Thumbnail> thumbnail;
-    // Set for a requestCrop() result: the rectangle the thumbnail shows.
-    std::optional<PreviewCrop> crop;
+    // Set for a requestCrop() result: the ID that call returned.
+    std::optional<std::uint64_t> cropRequest;
   };
 
   // One snapshot per requested source, captured sequentially on a private Wayland connection.
@@ -52,8 +50,9 @@ namespace xdpu {
     // in-flight sources are ignored; hidden sources never open capture sessions.
     void request(const std::vector<size_t>& indices);
     // Captures the monitor at `index` again and keeps only `crop`, sampled from the full-size frame. It runs before
-    // pending request() work; a newer crop replaces one that has not started.
-    void requestCrop(size_t index, PreviewCrop crop);
+    // pending request() work; a newer crop replaces one that has not started. Returns the ID its result carries, or
+    // nullopt when `index` is not a monitor.
+    std::optional<std::uint64_t> requestCrop(size_t index, PreviewCrop crop);
     void stop();
     std::vector<PreviewResult> takeResults();
 
