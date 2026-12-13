@@ -19,6 +19,7 @@
 #include <string_view>
 #include <sys/epoll.h>
 #include <sys/mman.h>
+#include <umbriel-output-region-capture-v1-client-protocol.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <utility>
@@ -66,6 +67,7 @@ namespace xdpu {
     wl_shm* shm = nullptr;
     zwp_linux_dmabuf_v1* dmabuf = nullptr;
     ext_output_image_capture_source_manager_v1* outputSourceManager = nullptr;
+    umbriel_output_region_capture_manager_v1* regionSourceManager = nullptr;
     ext_foreign_toplevel_image_capture_source_manager_v1* toplevelSourceManager = nullptr;
     ext_image_copy_capture_manager_v1* captureManager = nullptr;
     ext_foreign_toplevel_list_v1* toplevelList = nullptr;
@@ -269,6 +271,10 @@ namespace xdpu {
       if (outputSourceManager != nullptr) {
         ext_output_image_capture_source_manager_v1_destroy(outputSourceManager);
         outputSourceManager = nullptr;
+      }
+      if (regionSourceManager != nullptr) {
+        umbriel_output_region_capture_manager_v1_destroy(regionSourceManager);
+        regionSourceManager = nullptr;
       }
       if (dmabuf != nullptr) {
         zwp_linux_dmabuf_v1_destroy(dmabuf);
@@ -1043,6 +1049,12 @@ namespace xdpu {
         }
         return;
       }
+      if (iface == umbriel_output_region_capture_manager_v1_interface.name) {
+        impl->regionSourceManager = static_cast<umbriel_output_region_capture_manager_v1*>(
+            wl_registry_bind(registry, name, &umbriel_output_region_capture_manager_v1_interface, std::min(version, 1U))
+        );
+        return;
+      }
       if (iface == ext_output_image_capture_source_manager_v1_interface.name) {
         impl->outputSourceManager = static_cast<ext_output_image_capture_source_manager_v1*>(wl_registry_bind(
             registry, name, &ext_output_image_capture_source_manager_v1_interface, std::min(version, 1U)
@@ -1210,6 +1222,8 @@ namespace xdpu {
 
     if ((sourceTypes & kSourceMonitor) != 0) {
       request["types"].push_back("monitor");
+      // The chooser may answer with a "region" selection: an output and a rectangle in its logical coordinates.
+      request["region"] = m_impl->regionSourceManager != nullptr;
       for (const OutputInfo& output : m_impl->outputs) {
         request["outputs"].push_back({
             {"name", output.name},
@@ -1251,6 +1265,36 @@ namespace xdpu {
 
     auto* source =
         ext_output_image_capture_source_manager_v1_create_source(m_impl->outputSourceManager, output->output);
+    auto capture = makeCaptureSession(*m_impl, source, cursorMode, std::move(constraintsCb));
+    if (capture != nullptr) {
+      capture->output = output->output;
+      capture->constraints.transform = output->transform;
+      capture->pendingConstraints.transform = output->transform;
+    }
+    return capture;
+  }
+
+  std::unique_ptr<WaylandContext::CaptureSession> WaylandContext::createOutputRegionCapture(
+      const std::string& outputName, const CaptureRegion& region, CaptureCursorMode cursorMode,
+      ConstraintsCallback constraintsCb
+  ) {
+    if (m_impl->regionSourceManager == nullptr) {
+      std::println(stderr, "wayland: output region capture is unavailable");
+      return nullptr;
+    }
+    Impl::OutputState* output = m_impl->findOutput(outputName);
+    if (output == nullptr) {
+      std::println(stderr, "wayland: output '{}' is unavailable", outputName);
+      return nullptr;
+    }
+
+    auto* source = umbriel_output_region_capture_manager_v1_create_source(
+        m_impl->regionSourceManager, output->output, region.x, region.y, region.width, region.height
+    );
+    // Region sources have no cursor metadata. Hidden, not Embedded, keeps a metadata request's pixels cursor-free.
+    if (cursorMode == CaptureCursorMode::Metadata) {
+      cursorMode = CaptureCursorMode::Hidden;
+    }
     auto capture = makeCaptureSession(*m_impl, source, cursorMode, std::move(constraintsCb));
     if (capture != nullptr) {
       capture->output = output->output;

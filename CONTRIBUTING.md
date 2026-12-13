@@ -114,4 +114,4 @@ Each starts an isolated headless Umbriel, a private D-Bus session and PipeWire d
 { "selections": [{ "kind": "monitor", "output": "DP-1" }], "dynamic": false }
 ```
 
-A window selection is `{"kind": "window", "identifier": "<ext-foreign-toplevel identifier>"}`. `dynamic` is optional and only honoured for a single selection; see [Changeable screencast targets](README.md#changeable-screencast-targets). A non-zero exit cancels the request.
+A window selection is `{"kind": "window", "identifier": "<ext-foreign-toplevel identifier>"}`. When the request has `"region": true`, a region selection `{"kind": "region", "output": "DP-1", "x": 0, "y": 0, "width": 640, "height": 480}` shares that rectangle of the output, in its logical coordinates; it is never changeable or restored. `dynamic` is optional and only honoured for a single selection; see [Changeable screencast targets](README.md#changeable-screencast-targets). A non-zero exit cancels the request.

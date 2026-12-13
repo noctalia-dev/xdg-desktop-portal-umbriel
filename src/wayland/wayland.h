@@ -40,6 +40,14 @@ namespace xdpu {
     int32_t logicalHeight = 0;
   };
 
+  // A rectangle in an output's logical coordinates, with its origin at the output's top-left corner.
+  struct CaptureRegion {
+    int32_t x = 0;
+    int32_t y = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+  };
+
   struct ToplevelInfo {
     std::string identifier;
     std::string appId;
@@ -157,6 +165,11 @@ namespace xdpu {
     };
     [[nodiscard]] std::unique_ptr<CaptureSession>
     createOutputCapture(const std::string& outputName, CaptureCursorMode cursorMode, ConstraintsCallback constraintsCb);
+    // Captures one rectangle of an output through umbriel-output-region-capture-v1.
+    [[nodiscard]] std::unique_ptr<CaptureSession> createOutputRegionCapture(
+        const std::string& outputName, const CaptureRegion& region, CaptureCursorMode cursorMode,
+        ConstraintsCallback constraintsCb
+    );
     [[nodiscard]] std::unique_ptr<CaptureSession> createToplevelCapture(
         const std::string& identifier, CaptureCursorMode cursorMode, ConstraintsCallback constraintsCb
     );

@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <format>
 #include <iomanip>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -262,6 +263,44 @@ namespace xdpu {
       return matches;
     }
 
+    // A chooser region names its output and gives the rectangle in that output's logical coordinates. It is
+    // clipped to the output.
+    std::optional<Session::Selection> selectionForRegion(const WaylandContext& wayland, const nlohmann::json& value) {
+      const OutputInfo* output = findOutput(wayland, value.value("output", ""));
+      if (output == nullptr || output->logicalWidth <= 0 || output->logicalHeight <= 0) {
+        return std::nullopt;
+      }
+      const int32_t x = value.value("x", 0);
+      const int32_t y = value.value("y", 0);
+      const int32_t width = value.value("width", 0);
+      const int32_t height = value.value("height", 0);
+      if (width <= 0 || height <= 0) {
+        return std::nullopt;
+      }
+      const int32_t left = std::clamp(x, 0, output->logicalWidth);
+      const int32_t top = std::clamp(y, 0, output->logicalHeight);
+      const auto right = static_cast<int32_t>(std::min<int64_t>(static_cast<int64_t>(x) + width, output->logicalWidth));
+      const auto bottom =
+          static_cast<int32_t>(std::min<int64_t>(static_cast<int64_t>(y) + height, output->logicalHeight));
+      if (right <= left || bottom <= top) {
+        return std::nullopt;
+      }
+
+      Session::Selection selection = selectionForOutput(*output);
+      selection.title = std::format("{} region", output->name);
+      selection.x = output->logicalX + left;
+      selection.y = output->logicalY + top;
+      selection.width = right - left;
+      selection.height = bottom - top;
+      selection.region = CaptureRegion{
+          .x = left,
+          .y = top,
+          .width = selection.width,
+          .height = selection.height,
+      };
+      return selection;
+    }
+
     SelectionRequest parseChooserSelections(const WaylandContext& wayland, std::string_view output, bool multiple) {
       const std::string line = firstLine(output);
       if (line.empty()) {
@@ -289,6 +328,10 @@ namespace xdpu {
             if (const ToplevelInfo* toplevel = findToplevelByIdentifier(wayland, value.value("identifier", ""))) {
               selections.push_back(selectionForToplevel(*toplevel));
             }
+          } else if (kind == "region") {
+            if (auto region = selectionForRegion(wayland, value)) {
+              selections.push_back(std::move(*region));
+            }
           }
 
           if (!multiple && !selections.empty()) {
@@ -297,8 +340,12 @@ namespace xdpu {
         }
         // A chooser that does not ask for a changeable share gets a fixed one.
         const auto dynamic = json.find("dynamic");
-        request.dynamic =
-            selections.size() == 1 && dynamic != json.end() && dynamic->is_boolean() && dynamic->get<bool>();
+        // A region is fixed: target actions replace whole outputs or windows.
+        request.dynamic = selections.size() == 1
+            && !selections.front().region
+            && dynamic != json.end()
+            && dynamic->is_boolean()
+            && dynamic->get<bool>();
       } catch (const std::exception& error) {
         std::println(stderr, "screencast: chooser returned invalid JSON: {}", error.what());
       }
@@ -730,7 +777,11 @@ namespace xdpu {
             self->constraintsReady(index, constraints);
           };
 
-          if (selection.kind == Session::SourceKind::Monitor) {
+          if (selection.region) {
+            pending[index].capture = portal.wayland.createOutputRegionCapture(
+                selection.output, *selection.region, captureCursorMode, std::move(callback)
+            );
+          } else if (selection.kind == Session::SourceKind::Monitor) {
             pending[index].capture =
                 portal.wayland.createOutputCapture(selection.output, captureCursorMode, std::move(callback));
           } else {
@@ -914,7 +965,12 @@ namespace xdpu {
         }
         results.emplace("streams", sdbus::Variant{streams});
 
-        if (session->persistMode() > 0) {
+        // Restore data records whole outputs, so a region share is never persisted: restoring it would share
+        // the full output.
+        const bool hasRegion = std::ranges::any_of(session->selections(), [](const Session::Selection& selection) {
+          return selection.region.has_value();
+        });
+        if (session->persistMode() > 0 && !hasRegion) {
           const std::string token = makeUuid();
           results.emplace("persist_mode", sdbus::Variant{session->persistMode()});
           results.emplace("restore_data", session->restoreDataVariant(token));
