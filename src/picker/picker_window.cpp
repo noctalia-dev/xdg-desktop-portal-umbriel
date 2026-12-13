@@ -360,22 +360,13 @@ namespace xdpu::picker {
       m_activePage = 1;
     }
 
-    // A single-source share most often targets the screen the user is on: preselect and focus the compositor's
-    // focused output so Enter shares it. Without focus info only a lone screen is unambiguous. Multiple-selection
+    // A single-source share most often targets the configured default monitor, or the screen the user is on:
+    // preselect and focus it so Enter shares it. Without either, only a lone screen is unambiguous. Multiple-selection
     // requests always start empty, as a preselection there would have to be undone.
-    if (!m_request.multiple && m_request.showMonitors) {
-      const auto focused = std::ranges::find_if(m_request.outputs, &OutputItem::focused);
-      std::optional<std::size_t> item;
-      if (focused != m_request.outputs.end()) {
-        item = static_cast<std::size_t>(focused - m_request.outputs.begin());
-      } else if (m_request.outputs.size() == 1) {
-        item = 0;
-      }
-      if (item) {
-        // Monitors come first in m_sources.
-        m_sources[*item].selected = true;
-        m_restoreFocus = item;
-      }
+    if (const auto item = initialSelectedOutput(m_request)) {
+      // Monitors come first in m_sources.
+      m_sources[*item].selected = true;
+      m_restoreFocus = item;
     }
 
     m_surface = std::make_unique<ToplevelSurface>(m_connection);

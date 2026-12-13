@@ -614,7 +614,9 @@ namespace xdpu {
         }
 
         auto self = shared_from_this();
-        std::string input = portal.wayland.buildChooserJson(session->sourceTypes(), session->multiple());
+        std::string input = portal.wayland.buildChooserJson(
+            session->sourceTypes(), session->multiple(), portal.config.screencast.defaultMonitors
+        );
         input.push_back('\n');
         process = AsyncProcess::start(
             portal.loop, portal.config.screencast.chooserCmd, std::move(input), [self](const ProcessResult& child) {
