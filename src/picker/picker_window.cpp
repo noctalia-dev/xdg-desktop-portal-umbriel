@@ -25,6 +25,7 @@
 #include "wayland/wayland_connection.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -47,6 +48,8 @@ namespace xdpu::picker {
     constexpr float kCardGap = 12.0F;
     constexpr float kCardMinWidth = 216.0F;
     constexpr std::size_t kMaxColumns = 3;
+    // How long a finished selection waits for its preview before the picker reopens without it.
+    constexpr std::chrono::milliseconds kRegionPreviewWait{1000};
     constexpr float kCardPadding = 3.0F;
     constexpr float kCardBorder = 2.0F;
     constexpr float kPreviewHeight = 132.0F;
@@ -727,19 +730,8 @@ namespace xdpu::picker {
     }
     const Page& page = m_pages[m_activePage];
     if (page.kind == Kind::Region) {
-      // Cropped from a fresh full-size capture, so a small region stays sharp.
       if (m_region && !m_regionPreviewRequested) {
-        m_regionPreviewRequested = true;
-        if (const auto monitor = monitorSource(m_region->output)) {
-          m_previews->requestCrop(
-              *monitor, {.x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height}
-          );
-        } else {
-          Source& region = m_sources[*m_regionSource];
-          region.preview = PreviewState::Unavailable;
-          region.previewDirty = true;
-          m_surface->requestLayout();
-        }
+        requestRegionPreview();
       }
       return;
     }
@@ -789,6 +781,10 @@ namespace xdpu::picker {
           region.preview = result.thumbnail ? PreviewState::Ready : PreviewState::Unavailable;
           region.thumbnail = std::move(result.thumbnail);
           region.previewDirty = true;
+          if (m_regionPreviewWait.active()) {
+            m_regionPreviewWait.stop();
+            createSurface();
+          }
         }
         continue;
       }
@@ -1110,9 +1106,38 @@ namespace xdpu::picker {
         m_activePage =
             static_cast<std::size_t>(std::ranges::find(m_pages, Kind::Region, &Page::kind) - m_pages.begin());
         m_restoreFocus = m_regionSource;
+        // The overlays are gone once the compositor answers, so the preview's capture cannot contain them.
+        wl_display_roundtrip(m_connection.display());
+        if (requestRegionPreview()) {
+          m_regionPreviewWait.start(kRegionPreviewWait, [this] {
+            if (!m_responding) {
+              createSurface();
+            }
+          });
+          return;
+        }
       }
       createSurface();
     });
+  }
+
+  bool PickerWindow::requestRegionPreview() {
+    m_regionPreviewRequested = true;
+    const auto monitor = m_previews ? monitorSource(m_region->output) : std::nullopt;
+    if (!monitor) {
+      Source& region = m_sources[*m_regionSource];
+      region.preview = PreviewState::Unavailable;
+      region.previewDirty = true;
+      if (m_surface) {
+        m_surface->requestLayout();
+      }
+      return false;
+    }
+    // Cropped from a fresh full-size capture, so a small region stays sharp.
+    m_previews->requestCrop(
+        *monitor, {.x = m_region->x, .y = m_region->y, .width = m_region->width, .height = m_region->height}
+    );
+    return true;
   }
 
   void PickerWindow::updateRegionSource() {

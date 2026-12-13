@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/timer_manager.h"
 #include "picker/previews.h"
 #include "picker/region_selector.h"
 #include "picker/request.h"
@@ -101,6 +102,8 @@ namespace xdpu::picker {
     void beginRegionSelection();
     void endRegionSelection();
     void updateRegionSource();
+    // Captures the region preview; false when its output has no preview, which marks it unavailable.
+    bool requestRegionPreview();
     bool regionSelected() const;
     std::optional<std::size_t> monitorSource(const std::string& output) const;
     void respond(const std::string& response);
@@ -127,6 +130,8 @@ namespace xdpu::picker {
     std::unique_ptr<RegionSelector> m_selector;
     bool m_regionTransition = false;
     bool m_regionPreviewRequested = false;
+    // Holds the picker back after a selection until the region preview is captured, so it cannot show the picker.
+    Timer m_regionPreviewWait;
 
     bool m_dynamic = false;
     bool m_responding = false;
