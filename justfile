@@ -11,7 +11,7 @@ default:
 configure m=mode install_prefix=prefix:
     #!/usr/bin/env bash
     set -euo pipefail
-    args=(-Dcpp_std={{cpp-std}} --prefix "{{install_prefix}}")
+    args=(-Dcpp_std={{cpp-std}} --prefix "{{install_prefix}}" -Dwerror=true)
     case "{{m}}" in
       release)
         args+=(--buildtype=release -Db_lto=true)
@@ -83,5 +83,15 @@ clean m=mode:
         rm -f compile_commands.json
     fi
     rm -rf build-{{m}}
+
+# Optimized build of everything, tests included, with warnings as errors: GCC's flow-based warnings
+# (-Wmaybe-uninitialized, -Wstringop-*, -Warray-bounds) only fire when optimizing, so -O0 debug builds miss them.
+# No LTO, for speed. Uses its own build-warnings directory and leaves compile_commands.json alone.
+warnings:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=(-Dcpp_std={{cpp-std}} --buildtype=release -Dtests=true -Dwerror=true)
+    if [[ -f build-warnings/build.ninja ]]; then meson setup build-warnings "${args[@]}" --reconfigure; else meson setup build-warnings "${args[@]}"; fi
+    ninja -C build-warnings
 
 rebuild m=mode: (clean m) (build m)

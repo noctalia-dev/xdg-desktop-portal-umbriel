@@ -12,6 +12,7 @@ The README covers routine builds and installation. Contributor checks use:
 | `just test`             | Build and run the Meson test suite                                                           |
 | `just lint [file ...]`  | Build, then run clang-tidy on `src` and `tests` or only the given files; warnings are errors |
 | `just format`           | Format C++ sources and tests                                                                 |
+| `just warnings`         | Optimized build of everything, tests included, with warnings as errors                       |
 
 CI runs the format, build and test, and lint checks on Arch Linux with clang 23. `.clang-format` and `.clang-tidy` are copies of Umbriel's; change them in Umbriel first and copy them here.
 
