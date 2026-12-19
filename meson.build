@@ -237,52 +237,50 @@ if get_option('tests')
   )
   test('pipewire-buffer-params', buffer_params_test)
 
-  if get_option('tests')
-    ext_data_control_server_h = custom_target(
-      'ext-data-control-v1-server-protocol.h',
-      input: protocols['ext-data-control-v1'],
-      output: 'ext-data-control-v1-server-protocol.h',
-      command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
-    )
-    virtual_pointer_server_h = custom_target(
-      'wlr-virtual-pointer-unstable-v1-server-protocol.h',
-      input: protocols['wlr-virtual-pointer-unstable-v1'],
-      output: 'wlr-virtual-pointer-unstable-v1-server-protocol.h',
-      command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
-    )
-    virtual_keyboard_server_h = custom_target(
-      'virtual-keyboard-unstable-v1-server-protocol.h',
-      input: protocols['virtual-keyboard-unstable-v1'],
-      output: 'virtual-keyboard-unstable-v1-server-protocol.h',
-      command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
-    )
-    remote_desktop_clipboard_test = executable(
-      'remote-desktop-clipboard-test',
-      files(
-        'tests/remote_desktop_clipboard.cpp',
-        'src/dbus/clipboard.cpp',
-        'src/dbus/remote_desktop.cpp',
-        'src/wayland/wayland.cpp',
-        'src/loop/loop.cpp',
-      ) + protocol_sources + [ext_data_control_server_h, virtual_pointer_server_h, virtual_keyboard_server_h],
-      include_directories: [include_directories('src'), include_directories('.')],
-      dependencies: [
-        sdbus_dep,
-        wayland_client_dep,
-        dependency('wayland-server'),
-        libdrm_dep,
-        nlohmann_json_dep,
-        libeis_dep,
-        libei_test_dep,
-        xkbcommon_dep,
-      ],
-    )
-    test(
-      'remote-desktop-clipboard',
-      find_program('dbus-run-session'),
-      args: ['--config-file=' + dbus_session_config, '--', remote_desktop_clipboard_test],
-    )
-  endif
+  ext_data_control_server_h = custom_target(
+    'ext-data-control-v1-server-protocol.h',
+    input: protocols['ext-data-control-v1'],
+    output: 'ext-data-control-v1-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+  virtual_pointer_server_h = custom_target(
+    'wlr-virtual-pointer-unstable-v1-server-protocol.h',
+    input: protocols['wlr-virtual-pointer-unstable-v1'],
+    output: 'wlr-virtual-pointer-unstable-v1-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+  virtual_keyboard_server_h = custom_target(
+    'virtual-keyboard-unstable-v1-server-protocol.h',
+    input: protocols['virtual-keyboard-unstable-v1'],
+    output: 'virtual-keyboard-unstable-v1-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+  remote_desktop_clipboard_test = executable(
+    'remote-desktop-clipboard-test',
+    files(
+      'tests/remote_desktop_clipboard.cpp',
+      'src/dbus/clipboard.cpp',
+      'src/dbus/remote_desktop.cpp',
+      'src/wayland/wayland.cpp',
+      'src/loop/loop.cpp',
+    ) + protocol_sources + [ext_data_control_server_h, virtual_pointer_server_h, virtual_keyboard_server_h],
+    include_directories: [include_directories('src'), include_directories('.')],
+    dependencies: [
+      sdbus_dep,
+      wayland_client_dep,
+      dependency('wayland-server'),
+      libdrm_dep,
+      nlohmann_json_dep,
+      libeis_dep,
+      libei_test_dep,
+      xkbcommon_dep,
+    ],
+  )
+  test(
+    'remote-desktop-clipboard',
+    find_program('dbus-run-session'),
+    args: ['--config-file=' + dbus_session_config, '--', remote_desktop_clipboard_test],
+  )
 
   if get_option('picker')
     picker_theme_test = executable(

@@ -139,10 +139,18 @@ namespace {
         ::close(sourceSendPipeRead);
       }
       wl_display_destroy_clients(display);
-      if (seatGlobal != nullptr) wl_global_destroy(seatGlobal);
-      if (vpGlobal != nullptr) wl_global_destroy(vpGlobal);
-      if (vkGlobal != nullptr) wl_global_destroy(vkGlobal);
-      if (dcGlobal != nullptr) wl_global_destroy(dcGlobal);
+      if (seatGlobal != nullptr) {
+        wl_global_destroy(seatGlobal);
+      }
+      if (vpGlobal != nullptr) {
+        wl_global_destroy(vpGlobal);
+      }
+      if (vkGlobal != nullptr) {
+        wl_global_destroy(vkGlobal);
+      }
+      if (dcGlobal != nullptr) {
+        wl_global_destroy(dcGlobal);
+      }
       wl_display_destroy(display);
     }
 
@@ -152,20 +160,21 @@ namespace {
       auto& s = *static_cast<MockServer*>(data);
       static const struct wl_seat_interface kSeat{
           .get_pointer = [](wl_client*, wl_resource*, uint32_t) {},
-          .get_keyboard = [](wl_client* c, wl_resource* res, uint32_t kbId) {
-            auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(res));
-            static const struct wl_keyboard_interface kKb{.release = destroyResource};
-            auto* kb = wl_resource_create(c, &wl_keyboard_interface, wl_resource_get_version(res), kbId);
-            wl_resource_set_implementation(kb, &kKb, &srv, nullptr);
-            const size_t sz = srv.keymap.size() + 1;
-            const int fd = memfd_create("mock-keymap", MFD_CLOEXEC);
-            if (fd >= 0) {
-              writeAll(fd, srv.keymap.c_str(), sz);
-              lseek(fd, 0, SEEK_SET);
-              wl_keyboard_send_keymap(kb, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, static_cast<uint32_t>(sz));
-              ::close(fd);
-            }
-          },
+          .get_keyboard =
+              [](wl_client* c, wl_resource* res, uint32_t kbId) {
+                auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(res));
+                static const struct wl_keyboard_interface kKb{.release = destroyResource};
+                auto* kb = wl_resource_create(c, &wl_keyboard_interface, wl_resource_get_version(res), kbId);
+                wl_resource_set_implementation(kb, &kKb, &srv, nullptr);
+                const size_t sz = srv.keymap.size() + 1;
+                const int fd = memfd_create("mock-keymap", MFD_CLOEXEC);
+                if (fd >= 0) {
+                  writeAll(fd, srv.keymap.c_str(), sz);
+                  lseek(fd, 0, SEEK_SET);
+                  wl_keyboard_send_keymap(kb, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, static_cast<uint32_t>(sz));
+                  ::close(fd);
+                }
+              },
           .get_touch = [](wl_client*, wl_resource*, uint32_t) {},
           .release = destroyResource,
       };
@@ -177,29 +186,26 @@ namespace {
     static void bindVpManager(wl_client* client, void* data, uint32_t version, uint32_t id) {
       auto& s = *static_cast<MockServer*>(data);
       static const struct zwlr_virtual_pointer_v1_interface kVp{
-          .motion = [](wl_client*, wl_resource* r, uint32_t, wl_fixed_t, wl_fixed_t) {
-            static_cast<MockServer*>(wl_resource_get_user_data(r))->vpMotionCount++;
-          },
-          .motion_absolute = [](wl_client*, wl_resource* r, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {
-            static_cast<MockServer*>(wl_resource_get_user_data(r))->vpMotionCount++;
-          },
-          .button = [](wl_client*, wl_resource* r, uint32_t, uint32_t, uint32_t) {
-            static_cast<MockServer*>(wl_resource_get_user_data(r))->vpButtonCount++;
-          },
+          .motion = [](wl_client*, wl_resource* r, uint32_t, wl_fixed_t,
+                       wl_fixed_t) { static_cast<MockServer*>(wl_resource_get_user_data(r))->vpMotionCount++; },
+          .motion_absolute = [](wl_client*, wl_resource* r, uint32_t, uint32_t, uint32_t, uint32_t,
+                                uint32_t) { static_cast<MockServer*>(wl_resource_get_user_data(r))->vpMotionCount++; },
+          .button = [](wl_client*, wl_resource* r, uint32_t, uint32_t,
+                       uint32_t) { static_cast<MockServer*>(wl_resource_get_user_data(r))->vpButtonCount++; },
           .axis = [](wl_client*, wl_resource*, uint32_t, uint32_t, wl_fixed_t) {},
-          .frame = [](wl_client*, wl_resource* r) {
-            static_cast<MockServer*>(wl_resource_get_user_data(r))->vpFrameCount++;
-          },
+          .frame = [](wl_client*,
+                      wl_resource* r) { static_cast<MockServer*>(wl_resource_get_user_data(r))->vpFrameCount++; },
           .axis_source = [](wl_client*, wl_resource*, uint32_t) {},
           .axis_stop = [](wl_client*, wl_resource*, uint32_t, uint32_t) {},
           .axis_discrete = [](wl_client*, wl_resource*, uint32_t, uint32_t, wl_fixed_t, int32_t) {},
           .destroy = destroyResource,
       };
       static const struct zwlr_virtual_pointer_manager_v1_interface kMgr{
-          .create_virtual_pointer = [](wl_client* c, wl_resource* r, wl_resource*, uint32_t pid) {
-            auto* res = wl_resource_create(c, &zwlr_virtual_pointer_v1_interface, wl_resource_get_version(r), pid);
-            wl_resource_set_implementation(res, &kVp, wl_resource_get_user_data(r), nullptr);
-          },
+          .create_virtual_pointer =
+              [](wl_client* c, wl_resource* r, wl_resource*, uint32_t pid) {
+                auto* res = wl_resource_create(c, &zwlr_virtual_pointer_v1_interface, wl_resource_get_version(r), pid);
+                wl_resource_set_implementation(res, &kVp, wl_resource_get_user_data(r), nullptr);
+              },
           .destroy = destroyResource,
           .create_virtual_pointer_with_output =
               [](wl_client* c, wl_resource* r, wl_resource*, wl_resource*, uint32_t pid) {
@@ -215,12 +221,10 @@ namespace {
       auto& s = *static_cast<MockServer*>(data);
       static const struct zwp_virtual_keyboard_v1_interface kVk{
           .keymap = [](wl_client*, wl_resource*, uint32_t, int32_t fd, uint32_t) { ::close(fd); },
-          .key = [](wl_client*, wl_resource* r, uint32_t, uint32_t, uint32_t) {
-            static_cast<MockServer*>(wl_resource_get_user_data(r))->vkKeyCount++;
-          },
-          .modifiers = [](wl_client*, wl_resource* r, uint32_t, uint32_t, uint32_t, uint32_t) {
-            static_cast<MockServer*>(wl_resource_get_user_data(r))->vkModCount++;
-          },
+          .key = [](wl_client*, wl_resource* r, uint32_t, uint32_t,
+                    uint32_t) { static_cast<MockServer*>(wl_resource_get_user_data(r))->vkKeyCount++; },
+          .modifiers = [](wl_client*, wl_resource* r, uint32_t, uint32_t, uint32_t,
+                          uint32_t) { static_cast<MockServer*>(wl_resource_get_user_data(r))->vkModCount++; },
           .destroy = destroyResource,
       };
       static const struct zwp_virtual_keyboard_manager_v1_interface kMgr{
@@ -237,40 +241,45 @@ namespace {
       auto& s = *static_cast<MockServer*>(data);
       static const struct ext_data_control_source_v1_interface kSource{
           .offer = [](wl_client*, wl_resource*, const char*) {},
-          .destroy = [](wl_client*, wl_resource* r) {
-            auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
-            if (srv.currentSource == r) {
-              srv.currentSource = nullptr;
-            }
-            wl_resource_destroy(r);
-          },
+          .destroy =
+              [](wl_client*, wl_resource* r) {
+                auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
+                if (srv.currentSource == r) {
+                  srv.currentSource = nullptr;
+                }
+                wl_resource_destroy(r);
+              },
       };
       static const struct ext_data_control_device_v1_interface kDevice{
-          .set_selection = [](wl_client*, wl_resource* r, wl_resource* source) {
-            auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
-            srv.currentSource = source;
-            srv.sourceSet = (source != nullptr);
-          },
-          .destroy = [](wl_client*, wl_resource* r) {
-            auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
-            if (srv.dcDevice == r) {
-              srv.dcDevice = nullptr;
-            }
-            wl_resource_destroy(r);
-          },
+          .set_selection =
+              [](wl_client*, wl_resource* r, wl_resource* source) {
+                auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
+                srv.currentSource = source;
+                srv.sourceSet = (source != nullptr);
+              },
+          .destroy =
+              [](wl_client*, wl_resource* r) {
+                auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
+                if (srv.dcDevice == r) {
+                  srv.dcDevice = nullptr;
+                }
+                wl_resource_destroy(r);
+              },
           .set_primary_selection = [](wl_client*, wl_resource*, wl_resource*) {},
       };
       static const struct ext_data_control_manager_v1_interface kMgr{
-          .create_data_source = [](wl_client* c, wl_resource* r, uint32_t sid) {
-            auto* res = wl_resource_create(c, &ext_data_control_source_v1_interface, 1, sid);
-            wl_resource_set_implementation(res, &kSource, wl_resource_get_user_data(r), nullptr);
-          },
-          .get_data_device = [](wl_client* c, wl_resource* r, uint32_t did, wl_resource*) {
-            auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
-            auto* res = wl_resource_create(c, &ext_data_control_device_v1_interface, 1, did);
-            wl_resource_set_implementation(res, &kDevice, &srv, nullptr);
-            srv.dcDevice = res;
-          },
+          .create_data_source =
+              [](wl_client* c, wl_resource* r, uint32_t sid) {
+                auto* res = wl_resource_create(c, &ext_data_control_source_v1_interface, 1, sid);
+                wl_resource_set_implementation(res, &kSource, wl_resource_get_user_data(r), nullptr);
+              },
+          .get_data_device =
+              [](wl_client* c, wl_resource* r, uint32_t did, wl_resource*) {
+                auto& srv = *static_cast<MockServer*>(wl_resource_get_user_data(r));
+                auto* res = wl_resource_create(c, &ext_data_control_device_v1_interface, 1, did);
+                wl_resource_set_implementation(res, &kDevice, &srv, nullptr);
+                srv.dcDevice = res;
+              },
           .destroy = destroyResource,
       };
       auto* res = wl_resource_create(client, &ext_data_control_manager_v1_interface, static_cast<int>(version), id);
@@ -311,8 +320,8 @@ namespace {
         );
       } else if (cmd == "trigger_send") {
         require(currentSource != nullptr, "no current source for trigger_send");
-        int fds[2] = {-1, -1};
-        require(pipe2(fds, O_CLOEXEC) == 0, "pipe2 failed");
+        std::array<int, 2> fds{-1, -1};
+        require(pipe2(fds.data(), O_CLOEXEC) == 0, "pipe2 failed");
         sourceSendPipeRead = fds[0];
         ext_data_control_source_v1_send_send(currentSource, "text/plain", fds[1]);
         ::close(fds[1]);
@@ -327,16 +336,15 @@ namespace {
       } else if (cmd == "publish_offer") {
         require(dcDevice != nullptr, "no data control device");
         static const struct ext_data_control_offer_v1_interface kOffer{
-            .receive = [](wl_client*, wl_resource*, const char*, int32_t fd) {
-              const std::string_view payload = "world";
-              writeAll(fd, payload.data(), payload.size());
-              ::close(fd);
-            },
+            .receive =
+                [](wl_client*, wl_resource*, const char*, int32_t fd) {
+                  const std::string_view payload = "world";
+                  writeAll(fd, payload.data(), payload.size());
+                  ::close(fd);
+                },
             .destroy = destroyResource,
         };
-        auto* offer = wl_resource_create(
-            wl_resource_get_client(dcDevice), &ext_data_control_offer_v1_interface, 1, 0
-        );
+        auto* offer = wl_resource_create(wl_resource_get_client(dcDevice), &ext_data_control_offer_v1_interface, 1, 0);
         wl_resource_set_implementation(offer, &kOffer, this, nullptr);
         ext_data_control_device_v1_send_data_offer(dcDevice, offer);
         ext_data_control_offer_v1_send_offer(offer, "text/plain");
@@ -357,10 +365,10 @@ namespace {
     std::unique_ptr<xdpu::WaylandContext> wayland;
 
     Transport() {
-      int wlSocks[2] = {-1, -1};
-      int ctlSocks[2] = {-1, -1};
-      require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, wlSocks) == 0, "wl socketpair failed");
-      require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ctlSocks) == 0, "ctl socketpair failed");
+      std::array<int, 2> wlSocks{-1, -1};
+      std::array<int, 2> ctlSocks{-1, -1};
+      require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, wlSocks.data()) == 0, "wl socketpair failed");
+      require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ctlSocks.data()) == 0, "ctl socketpair failed");
       pid = fork();
       require(pid >= 0, "fork failed");
       if (pid == 0) {
@@ -470,9 +478,7 @@ int main() {
   auto getProp = [&](const char* iface, const char* prop) {
     sdbus::Variant value;
     bool done = false;
-    auto m = proxy->createMethodCall(
-        sdbus::InterfaceName{"org.freedesktop.DBus.Properties"}, sdbus::MethodName{"Get"}
-    );
+    auto m = proxy->createMethodCall(sdbus::InterfaceName{"org.freedesktop.DBus.Properties"}, sdbus::MethodName{"Get"});
     m << std::string{iface} << std::string{prop};
     proxy->callMethodAsync(m, [&](sdbus::MethodReply reply, std::optional<sdbus::Error> err) {
       require(!err.has_value(), err ? err->getMessage().c_str() : "getProp failed");
@@ -517,6 +523,25 @@ int main() {
     return std::pair{status, results};
   };
 
+  // 1b. Non-frontend caller must be rejected.
+  {
+    auto other = sdbus::createSessionBusConnection();
+    auto otherProxy = sdbus::createProxy(*other, sdbus::ServiceName{kBackend}, sdbus::ObjectPath{kDesktop});
+    auto m = otherProxy->createMethodCall(sdbus::InterfaceName{kRdIface}, sdbus::MethodName{"CreateSession"});
+    m << req1 << sessionPath << std::string{"evil.app"} << Dict{};
+    bool gotError = false;
+    otherProxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
+      gotError = err.has_value() && err->getName() == "org.freedesktop.portal.Error.NotAllowed";
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!gotError && std::chrono::steady_clock::now() < deadline) {
+      backend->processPendingEvent();
+      other->processPendingEvent();
+      usleep(500);
+    }
+    require(gotError, "non-frontend CreateSession was not rejected");
+  }
+
   auto [s1, r1] = callAsync(kRdIface, "CreateSession", [&](sdbus::MethodCall& m) {
     m << req1 << sessionPath << std::string{"test.app"} << Dict{};
   });
@@ -534,7 +559,7 @@ int main() {
     auto m = proxy->createMethodCall(sdbus::InterfaceName{kClipIface}, sdbus::MethodName{"RequestClipboard"});
     m << sessionPath << Dict{};
     bool done = false;
-    proxy->callMethodAsync(m, [&](sdbus::MethodReply, std::optional<sdbus::Error> err) {
+    proxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
       require(!err.has_value(), err ? err->getMessage().c_str() : "RequestClipboard failed");
       done = true;
     });
@@ -550,8 +575,8 @@ int main() {
   });
   require(s3 == 0, "Start failed");
   require(r3.at("devices").get<uint32_t>() == 3, "granted devices != 3");
-  require(r3.at("clipboard_enabled").get<bool>() == true, "clipboard_enabled != true");
-  require(r3.contains("restore_data"), "restore_data missing");
+  require(r3.at("clipboard_enabled").get<bool>(), "clipboard_enabled != true");
+  require(!r3.contains("restore_data"), "restore_data must not be returned without consent");
 
   // 3. ConnectToEIS and send pointer + keyboard events via libei.
   sdbus::UnixFd eisFd;
@@ -637,7 +662,8 @@ int main() {
       stage = 1;
     } else if (stage == 1) {
       const auto st = transport.command({{"cmd", "state"}});
-      if (st.at("vpMotion").get<uint32_t>() >= 1 && st.at("vpButton").get<uint32_t>() >= 2
+      if (st.at("vpMotion").get<uint32_t>() >= 1
+          && st.at("vpButton").get<uint32_t>() >= 2
           && st.at("vkKey").get<uint32_t>() >= 2) {
         stage = 2;
         transport.loop->quit();
@@ -654,8 +680,12 @@ int main() {
   transport.loop->removeTimer(killTimer);
   (void)timerId;
 
-  if (eiPtr != nullptr) ei_device_unref(eiPtr);
-  if (eiKb != nullptr) ei_device_unref(eiKb);
+  if (eiPtr != nullptr) {
+    ei_device_unref(eiPtr);
+  }
+  if (eiKb != nullptr) {
+    ei_device_unref(eiKb);
+  }
   ei_unref(ei);
   require(stage == 2, "EIS pointer/keyboard events did not reach mock Wayland server");
 
@@ -666,7 +696,7 @@ int main() {
       auto m = proxy->createMethodCall(sdbus::InterfaceName{iface}, sdbus::MethodName{method});
       setup(m);
       bool done = false;
-      proxy->callMethodAsync(m, [&](sdbus::MethodReply, std::optional<sdbus::Error> err) {
+      proxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
         require(!err.has_value(), err ? err->getMessage().c_str() : "void call failed");
         done = true;
       });
@@ -690,6 +720,24 @@ int main() {
   require(after.at("vpButton").get<uint32_t>() > before.at("vpButton").get<uint32_t>(), "NotifyPointerButton failed");
   require(after.at("vkKey").get<uint32_t>() > before.at("vkKey").get<uint32_t>(), "NotifyKeyboardKeycode failed");
 
+  // 4b. Negative keycode must be rejected.
+  {
+    auto m = proxy->createMethodCall(sdbus::InterfaceName{kRdIface}, sdbus::MethodName{"NotifyKeyboardKeycode"});
+    m << sessionPath << Dict{} << int32_t{-1} << uint32_t{1};
+    bool done = false;
+    bool gotError = false;
+    proxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
+      gotError = err.has_value();
+      done = true;
+    });
+    while (!done) {
+      backend->processPendingEvent();
+      frontend->processPendingEvent();
+      usleep(500);
+    }
+    require(gotError, "negative keycode was not rejected");
+  }
+
   // 5. Test Clipboard SetSelection -> SelectionTransfer -> SelectionWrite -> SelectionWriteDone.
   {
     auto m = proxy->createMethodCall(sdbus::InterfaceName{kClipIface}, sdbus::MethodName{"SetSelection"});
@@ -697,7 +745,7 @@ int main() {
     opts.emplace("mime_types", sdbus::Variant{std::vector<std::string>{"text/plain"}});
     m << sessionPath << opts;
     bool done = false;
-    proxy->callMethodAsync(m, [&](sdbus::MethodReply, std::optional<sdbus::Error> err) {
+    proxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
       require(!err.has_value(), err ? err->getMessage().c_str() : "SetSelection failed");
       done = true;
     });
@@ -730,11 +778,28 @@ int main() {
     }
     writeAll(writeFd.get(), "hello", 5);
   }
+  // Double SelectionWrite on the same serial must fail.
+  {
+    auto m = proxy->createMethodCall(sdbus::InterfaceName{kClipIface}, sdbus::MethodName{"SelectionWrite"});
+    m << sessionPath << transferSerial;
+    bool done = false;
+    bool gotError = false;
+    proxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
+      gotError = err.has_value();
+      done = true;
+    });
+    while (!done) {
+      backend->processPendingEvent();
+      frontend->processPendingEvent();
+      usleep(500);
+    }
+    require(gotError, "duplicate SelectionWrite was not rejected");
+  }
   {
     auto m = proxy->createMethodCall(sdbus::InterfaceName{kClipIface}, sdbus::MethodName{"SelectionWriteDone"});
     m << sessionPath << transferSerial << true;
     bool done = false;
-    proxy->callMethodAsync(m, [&](sdbus::MethodReply, std::optional<sdbus::Error> err) {
+    proxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
       require(!err.has_value(), err ? err->getMessage().c_str() : "SelectionWriteDone failed");
       done = true;
     });
@@ -771,12 +836,13 @@ int main() {
   transport.wayland->roundtrip();
   require(readAll(readFd.get()) == "world", "Clipboard read payload mismatch");
 
-  // 7. Close session cleanly.
+  // 7. Close session cleanly and verify held button 272 and key 31 are released.
+  const auto beforeClose = transport.command({{"cmd", "state"}});
   {
     auto sessionProxy = sdbus::createProxy(*frontend, sdbus::ServiceName{kBackend}, sessionPath);
     auto m = sessionProxy->createMethodCall(sdbus::InterfaceName{kSessionIface}, sdbus::MethodName{"Close"});
     bool done = false;
-    sessionProxy->callMethodAsync(m, [&](sdbus::MethodReply, std::optional<sdbus::Error> err) {
+    sessionProxy->callMethodAsync(m, [&](const sdbus::MethodReply&, const std::optional<sdbus::Error>& err) {
       require(!err.has_value(), err ? err->getMessage().c_str() : "Session.Close failed");
       done = true;
     });
@@ -786,5 +852,15 @@ int main() {
       usleep(500);
     }
   }
+  pump(*backend, *frontend, *transport.wayland);
+  const auto afterClose = transport.command({{"cmd", "state"}});
+  require(
+      afterClose.at("vpButton").get<uint32_t>() > beforeClose.at("vpButton").get<uint32_t>(),
+      "Session.Close did not release held pointer button"
+  );
+  require(
+      afterClose.at("vkKey").get<uint32_t>() > beforeClose.at("vkKey").get<uint32_t>(),
+      "Session.Close did not release held key"
+  );
   return 0;
 }

@@ -7,10 +7,10 @@
 #include "wayland/wayland.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
@@ -19,13 +19,14 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <print>
 #include <sdbus-c++/sdbus-c++.h>
 #include <set>
 #include <string>
 #include <string_view>
 #include <sys/epoll.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <tuple>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -40,14 +41,13 @@ namespace xdpu {
     constexpr char kInterface[] = "org.freedesktop.impl.portal.RemoteDesktop";
     constexpr char kSessionInterface[] = "org.freedesktop.impl.portal.Session";
     constexpr std::string_view kSessionPrefix = "/org/freedesktop/portal/desktop/session/";
-    constexpr char kRestoreVendor[] = "umbriel-remote-desktop";
-    constexpr uint32_t kRestoreVersion = 1;
     constexpr size_t kSessionLimit = 64;
+    constexpr double kMaxWlFixed = 8388607.0;
 
-    constexpr uint32_t kDeviceKeyboard = 1u;
-    constexpr uint32_t kDevicePointer = 2u;
+    constexpr uint32_t kDeviceKeyboard = 1U;
+    constexpr uint32_t kDevicePointer = 2U;
 
-    using RestoreData = sdbus::Struct<std::string, uint32_t, sdbus::Variant>;
+    wl_fixed_t toWlFixed(double value) { return wl_fixed_from_double(std::clamp(value, -kMaxWlFixed, kMaxWlFixed)); }
 
     template <typename T> std::optional<T> option(const PortalResults& options, const char* key) {
       const auto found = options.find(key);
@@ -319,7 +319,8 @@ namespace xdpu {
             && virtualKeyboard == nullptr
             && portal.keyboardManager != nullptr
             && portal.seat != nullptr) {
-          virtualKeyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(portal.keyboardManager, portal.seat);
+          virtualKeyboard =
+              zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(portal.keyboardManager, portal.seat);
           if (virtualKeyboard != nullptr) {
             sendKeyboardKeymap();
           }
@@ -357,10 +358,10 @@ namespace xdpu {
       }
 
       void injectMotion(double dx, double dy, bool flushNow) {
-        if (virtualPointer == nullptr) {
+        if (virtualPointer == nullptr || !std::isfinite(dx) || !std::isfinite(dy)) {
           return;
         }
-        zwlr_virtual_pointer_v1_motion(virtualPointer, nowMs(), wl_fixed_from_double(dx), wl_fixed_from_double(dy));
+        zwlr_virtual_pointer_v1_motion(virtualPointer, nowMs(), toWlFixed(dx), toWlFixed(dy));
         pointerFrameDirty = true;
         if (flushNow) {
           flushPointerFrame();
@@ -368,7 +369,7 @@ namespace xdpu {
       }
 
       void injectMotionAbsolute(double x, double y, bool flushNow) {
-        if (virtualPointer == nullptr) {
+        if (virtualPointer == nullptr || !std::isfinite(x) || !std::isfinite(y)) {
           return;
         }
         const DesktopBounds bounds = computeBounds(portal.wayland.outputs());
@@ -394,7 +395,8 @@ namespace xdpu {
           pressedButtons.erase(button);
         }
         zwlr_virtual_pointer_v1_button(
-            virtualPointer, nowMs(), button, pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED
+            virtualPointer, nowMs(), button,
+            pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED
         );
         pointerFrameDirty = true;
         if (flushNow) {
@@ -403,19 +405,17 @@ namespace xdpu {
       }
 
       void injectAxis(double dx, double dy, bool finish, bool flushNow) {
-        if (virtualPointer == nullptr) {
+        if (virtualPointer == nullptr || !std::isfinite(dx) || !std::isfinite(dy)) {
           return;
         }
         const uint32_t time = nowMs();
         zwlr_virtual_pointer_v1_axis_source(virtualPointer, WL_POINTER_AXIS_SOURCE_CONTINUOUS);
         if (dx != 0.0) {
-          zwlr_virtual_pointer_v1_axis(
-              virtualPointer, time, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(dx)
-          );
+          zwlr_virtual_pointer_v1_axis(virtualPointer, time, WL_POINTER_AXIS_HORIZONTAL_SCROLL, toWlFixed(dx));
           pointerFrameDirty = true;
         }
         if (dy != 0.0) {
-          zwlr_virtual_pointer_v1_axis(virtualPointer, time, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(dy));
+          zwlr_virtual_pointer_v1_axis(virtualPointer, time, WL_POINTER_AXIS_VERTICAL_SCROLL, toWlFixed(dy));
           pointerFrameDirty = true;
         }
         if (finish) {
@@ -434,9 +434,9 @@ namespace xdpu {
         }
         const uint32_t time = nowMs();
         zwlr_virtual_pointer_v1_axis_source(virtualPointer, WL_POINTER_AXIS_SOURCE_WHEEL);
-        const uint32_t wlAxis = axis == 1 ? WL_POINTER_AXIS_HORIZONTAL_SCROLL : WL_POINTER_AXIS_VERTICAL_SCROLL;
+        const uint32_t wlAxis = axis == 1U ? WL_POINTER_AXIS_HORIZONTAL_SCROLL : WL_POINTER_AXIS_VERTICAL_SCROLL;
         zwlr_virtual_pointer_v1_axis_discrete(
-            virtualPointer, time, wlAxis, wl_fixed_from_double(static_cast<double>(steps) * 15.0), steps
+            virtualPointer, time, wlAxis, toWlFixed(static_cast<double>(steps) * 15.0), steps
         );
         pointerFrameDirty = true;
         if (flushNow) {
@@ -495,6 +495,7 @@ namespace xdpu {
         eis_device_configure_capability(eisPointer, EIS_DEVICE_CAP_POINTER_ABSOLUTE);
         eis_device_configure_capability(eisPointer, EIS_DEVICE_CAP_BUTTON);
         eis_device_configure_capability(eisPointer, EIS_DEVICE_CAP_SCROLL);
+        const DesktopBounds bounds = computeBounds(portal.wayland.outputs());
         for (const auto& out : portal.wayland.outputs()) {
           const int32_t w = out.logicalWidth > 0 ? out.logicalWidth : out.width;
           const int32_t h = out.logicalHeight > 0 ? out.logicalHeight : out.height;
@@ -505,7 +506,10 @@ namespace xdpu {
           }
           struct eis_region* region = eis_device_new_region(eisPointer);
           if (region != nullptr) {
-            eis_region_set_offset(region, static_cast<uint32_t>(std::max(0, x)), static_cast<uint32_t>(std::max(0, y)));
+            eis_region_set_offset(
+                region, static_cast<uint32_t>(std::max(0, x - bounds.minX)),
+                static_cast<uint32_t>(std::max(0, y - bounds.minY))
+            );
             eis_region_set_size(region, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
             eis_region_add(region);
             eis_region_unref(region);
@@ -528,8 +532,7 @@ namespace xdpu {
         eis_device_configure_capability(eisKeyboard, EIS_DEVICE_CAP_KEYBOARD);
         const int fd = createKeymapMemfd(portal.keymapData);
         if (fd >= 0) {
-          struct eis_keymap* km =
-              eis_device_new_keymap(eisKeyboard, EIS_KEYMAP_TYPE_XKB, fd, portal.keymapData.size());
+          struct eis_keymap* km = eis_device_new_keymap(eisKeyboard, EIS_KEYMAP_TYPE_XKB, fd, portal.keymapData.size());
           if (km != nullptr) {
             eis_keymap_add(km);
             eis_keymap_unref(km);
@@ -595,9 +598,9 @@ namespace xdpu {
             break;
           case EIS_EVENT_SEAT_BIND: {
             const bool wantsPointer = eis_event_seat_has_capability(event, EIS_DEVICE_CAP_POINTER)
-                                      || eis_event_seat_has_capability(event, EIS_DEVICE_CAP_POINTER_ABSOLUTE)
-                                      || eis_event_seat_has_capability(event, EIS_DEVICE_CAP_BUTTON)
-                                      || eis_event_seat_has_capability(event, EIS_DEVICE_CAP_SCROLL);
+                || eis_event_seat_has_capability(event, EIS_DEVICE_CAP_POINTER_ABSOLUTE)
+                || eis_event_seat_has_capability(event, EIS_DEVICE_CAP_BUTTON)
+                || eis_event_seat_has_capability(event, EIS_DEVICE_CAP_SCROLL);
             const bool wantsKeyboard = eis_event_seat_has_capability(event, EIS_DEVICE_CAP_KEYBOARD);
             if (wantsPointer && (grantedDevices & kDevicePointer) != 0) {
               createEisPointerDevice();
@@ -607,6 +610,10 @@ namespace xdpu {
             }
             break;
           }
+          case EIS_EVENT_DEVICE_CLOSED:
+          case EIS_EVENT_DEVICE_STOP_EMULATING:
+            releaseHeldInputs();
+            break;
           case EIS_EVENT_POINTER_MOTION:
             injectMotion(eis_event_pointer_get_dx(event), eis_event_pointer_get_dy(event), false);
             break;
@@ -669,6 +676,7 @@ namespace xdpu {
 
       sdbus::UnixFd connectToEis() {
         ensureDevices();
+        releaseHeldInputs();
         teardownEis();
         eisCtx = eis_new(this);
         if (eisCtx == nullptr) {
@@ -739,7 +747,9 @@ namespace xdpu {
       static constexpr wl_registry_listener listener{.global = onGlobal, .global_remove = onGlobalRemove};
       wl_registry_add_listener(registry, &listener, this);
       wayland.roundtrip();
-      // Second roundtrip receives wl_seat.capabilities and wl_keyboard.keymap.
+      // Second roundtrip receives wl_seat.capabilities (binding wl_keyboard);
+      // third receives wl_keyboard.keymap.
+      wayland.roundtrip();
       wayland.roundtrip();
       registerInterface();
     }
@@ -760,7 +770,11 @@ namespace xdpu {
         keyboard = nullptr;
       }
       if (pointerManager != nullptr) {
-        zwlr_virtual_pointer_manager_v1_destroy(pointerManager);
+        if (wl_proxy_get_version(reinterpret_cast<wl_proxy*>(pointerManager)) >= 2U) {
+          zwlr_virtual_pointer_manager_v1_destroy(pointerManager);
+        } else {
+          wl_proxy_destroy(reinterpret_cast<wl_proxy*>(pointerManager));
+        }
         pointerManager = nullptr;
       }
       if (keyboardManager != nullptr) {
@@ -802,8 +816,8 @@ namespace xdpu {
     }
 
     uint32_t availableDeviceTypes() const {
-      uint32_t types = 0;
-      if (keyboardManager != nullptr && seat != nullptr) {
+      uint32_t types = 0U;
+      if (keyboardManager != nullptr && seat != nullptr && !keymapData.empty() && xkbKeymap != nullptr) {
         types |= kDeviceKeyboard;
       }
       if (pointerManager != nullptr) {
@@ -822,12 +836,14 @@ namespace xdpu {
       }
     }
 
-    std::shared_ptr<Session> lookup(const sdbus::ObjectPath& path, bool requireStarted) {
+    std::shared_ptr<Session>
+    lookup(const sdbus::ObjectPath& path, bool requireStarted, const std::optional<std::string>& appId = std::nullopt) {
       requireFrontend();
       const auto found = sessions.find(path);
       if (found == sessions.end()
           || found->second->closed
           || found->second->sender != caller()
+          || (appId.has_value() && found->second->appId != *appId)
           || (requireStarted && !found->second->started)) {
         throw failure("Invalid remote desktop session or state");
       }
@@ -836,7 +852,12 @@ namespace xdpu {
 
     static void onKeyboardKeymap(void* data, wl_keyboard*, uint32_t format, int32_t fd, uint32_t size) {
       auto& impl = *static_cast<Impl*>(data);
-      if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+      if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0U) {
+        ::close(fd);
+        return;
+      }
+      struct stat st{};
+      if (fstat(fd, &st) != 0 || st.st_size < static_cast<off_t>(size)) {
         ::close(fd);
         return;
       }
@@ -898,17 +919,16 @@ namespace xdpu {
       const std::string_view iface{interface};
       if (iface == zwlr_virtual_pointer_manager_v1_interface.name && impl.pointerManager == nullptr) {
         impl.pointerManager = static_cast<zwlr_virtual_pointer_manager_v1*>(
-            wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, std::min(version, 2u))
+            wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, std::min(version, 2U))
         );
         impl.pointerManagerName = name;
       } else if (iface == zwp_virtual_keyboard_manager_v1_interface.name && impl.keyboardManager == nullptr) {
         impl.keyboardManager = static_cast<zwp_virtual_keyboard_manager_v1*>(
-            wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1)
+            wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1U)
         );
         impl.keyboardManagerName = name;
       } else if (iface == wl_seat_interface.name && impl.seat == nullptr) {
-        impl.seat =
-            static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u)));
+        impl.seat = static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5U)));
         impl.seatName = name;
         static constexpr wl_seat_listener listener{.capabilities = onSeatCapabilities, .name = onSeatName};
         wl_seat_add_listener(impl.seat, &listener, data);
@@ -918,7 +938,11 @@ namespace xdpu {
     static void onGlobalRemove(void* data, wl_registry*, uint32_t name) {
       auto& impl = *static_cast<Impl*>(data);
       if (name == impl.pointerManagerName && impl.pointerManager != nullptr) {
-        zwlr_virtual_pointer_manager_v1_destroy(impl.pointerManager);
+        if (wl_proxy_get_version(reinterpret_cast<wl_proxy*>(impl.pointerManager)) >= 2U) {
+          zwlr_virtual_pointer_manager_v1_destroy(impl.pointerManager);
+        } else {
+          wl_proxy_destroy(reinterpret_cast<wl_proxy*>(impl.pointerManager));
+        }
         impl.pointerManager = nullptr;
         impl.pointerManagerName = 0;
       } else if (name == impl.keyboardManagerName && impl.keyboardManager != nullptr) {
@@ -955,15 +979,15 @@ namespace xdpu {
                                      const std::string& appId, const PortalResults&
                                  ) {
                     requireFrontend();
-                    const std::string path{sessionHandle};
-                    if (availableDeviceTypes() == 0 || !wayland.connected()) {
-                      return std::tuple<uint32_t, PortalResults>{2u, {}};
+                    const std::string& path = sessionHandle;
+                    if (availableDeviceTypes() == 0U || !wayland.connected()) {
+                      return std::tuple<uint32_t, PortalResults>{2U, {}};
                     }
                     if (sessions.size() >= kSessionLimit
                         || sessions.contains(path)
                         || appId.size() > 256
                         || !path.starts_with(kSessionPrefix)) {
-                      return std::tuple<uint32_t, PortalResults>{2u, {}};
+                      return std::tuple<uint32_t, PortalResults>{2U, {}};
                     }
                     auto session = std::make_shared<Session>(*this, path, appId, caller());
                     sessions.emplace(path, session);
@@ -973,41 +997,40 @@ namespace xdpu {
                       sessions.erase(path);
                       throw;
                     }
-                    return std::tuple<uint32_t, PortalResults>{0u, {}};
+                    return std::tuple<uint32_t, PortalResults>{0U, {}};
                   }),
               sdbus::registerMethod("SelectDevices")
                   .withInputParamNames("handle", "session_handle", "app_id", "options")
                   .withOutputParamNames("response", "results")
                   .implementedAs([this](
                                      const sdbus::ObjectPath&, const sdbus::ObjectPath& sessionHandle,
-                                     const std::string&, const PortalResults& options
+                                     const std::string& appId, const PortalResults& options
                                  ) {
-                    const auto session = lookup(sessionHandle, false);
+                    const auto session = lookup(sessionHandle, false, appId);
                     if (session->started) {
-                      return std::tuple<uint32_t, PortalResults>{2u, {}};
+                      return std::tuple<uint32_t, PortalResults>{2U, {}};
                     }
                     const uint32_t avail = availableDeviceTypes();
                     const uint32_t requested = option<uint32_t>(options, "types").value_or(avail);
                     session->requestedTypes = requested & avail;
-                    session->persistMode = std::min(option<uint32_t>(options, "persist_mode").value_or(0), 2u);
                     session->devicesSelected = true;
-                    return std::tuple<uint32_t, PortalResults>{0u, {}};
+                    return std::tuple<uint32_t, PortalResults>{0U, {}};
                   }),
               sdbus::registerMethod("Start")
                   .withInputParamNames("handle", "session_handle", "app_id", "parent_window", "options")
                   .withOutputParamNames("response", "results")
                   .implementedAs([this](
                                      const sdbus::ObjectPath&, const sdbus::ObjectPath& sessionHandle,
-                                     const std::string&, const std::string&, const PortalResults& options
+                                     const std::string& appId, const std::string&, const PortalResults&
                                  ) {
-                    const auto session = lookup(sessionHandle, false);
+                    const auto session = lookup(sessionHandle, false, appId);
                     if (session->started) {
-                      return std::tuple<uint32_t, PortalResults>{2u, {}};
+                      return std::tuple<uint32_t, PortalResults>{2U, {}};
                     }
                     const uint32_t avail = availableDeviceTypes();
                     session->grantedDevices = session->devicesSelected ? (session->requestedTypes & avail) : avail;
-                    if (const auto pm = option<uint32_t>(options, "persist_mode")) {
-                      session->persistMode = std::min(*pm, 2u);
+                    if (session->grantedDevices == 0U) {
+                      return std::tuple<uint32_t, PortalResults>{2U, {}};
                     }
                     session->ensureDevices();
                     session->started = true;
@@ -1015,27 +1038,22 @@ namespace xdpu {
                     PortalResults results;
                     results.emplace("devices", sdbus::Variant{session->grantedDevices});
                     results.emplace("clipboard_enabled", sdbus::Variant{clipboardEnabled});
-                    if (session->persistMode > 0) {
-                      results.emplace("persist_mode", sdbus::Variant{session->persistMode});
-                      results.emplace(
-                          "restore_data",
-                          sdbus::Variant{RestoreData{kRestoreVendor, kRestoreVersion, sdbus::Variant{session->path}}}
-                      );
-                    }
-                    return std::tuple<uint32_t, PortalResults>{0u, std::move(results)};
+                    return std::tuple<uint32_t, PortalResults>{0U, std::move(results)};
                   }),
               sdbus::registerMethod("ConnectToEIS")
                   .withInputParamNames("session_handle", "app_id", "options")
                   .withOutputParamNames("fd")
-                  .implementedAs([this](const sdbus::ObjectPath& sessionHandle, const std::string&, const PortalResults&) {
-                    const auto session = lookup(sessionHandle, true);
-                    return session->connectToEis();
-                  }),
+                  .implementedAs(
+                      [this](const sdbus::ObjectPath& sessionHandle, const std::string& appId, const PortalResults&) {
+                        const auto session = lookup(sessionHandle, true, appId);
+                        return session->connectToEis();
+                      }
+                  ),
               sdbus::registerMethod("NotifyPointerMotion")
                   .withInputParamNames("session_handle", "options", "dx", "dy")
-                  .implementedAs([this](const sdbus::ObjectPath& sessionHandle, const PortalResults&, double dx, double dy) {
-                    lookup(sessionHandle, true)->injectMotion(dx, dy, true);
-                  }),
+                  .implementedAs([this](
+                                     const sdbus::ObjectPath& sessionHandle, const PortalResults&, double dx, double dy
+                                 ) { lookup(sessionHandle, true)->injectMotion(dx, dy, true); }),
               sdbus::registerMethod("NotifyPointerMotionAbsolute")
                   .withInputParamNames("session_handle", "options", "stream", "x", "y")
                   .implementedAs([this](
@@ -1047,7 +1065,13 @@ namespace xdpu {
                   .implementedAs([this](
                                      const sdbus::ObjectPath& sessionHandle, const PortalResults&, int32_t button,
                                      uint32_t state
-                                 ) { lookup(sessionHandle, true)->injectButton(static_cast<uint32_t>(button), state != 0, true); }),
+                                 ) {
+                    const auto session = lookup(sessionHandle, true);
+                    if (button < 0) {
+                      throw failure("Invalid pointer button");
+                    }
+                    session->injectButton(static_cast<uint32_t>(button), state != 0U, true);
+                  }),
               sdbus::registerMethod("NotifyPointerAxis")
                   .withInputParamNames("session_handle", "options", "dx", "dy")
                   .implementedAs([this](
@@ -1069,33 +1093,48 @@ namespace xdpu {
                                      const sdbus::ObjectPath& sessionHandle, const PortalResults&, int32_t keycode,
                                      uint32_t state
                                  ) {
-                    if (keycode >= 0) {
-                      lookup(sessionHandle, true)->injectKeycode(static_cast<uint32_t>(keycode), state != 0, true);
+                    const auto session = lookup(sessionHandle, true);
+                    if (keycode < 0) {
+                      throw failure("Invalid keycode");
                     }
+                    session->injectKeycode(static_cast<uint32_t>(keycode), state != 0U, true);
                   }),
               sdbus::registerMethod("NotifyKeyboardKeysym")
                   .withInputParamNames("session_handle", "options", "keysym", "state")
                   .implementedAs([this](
                                      const sdbus::ObjectPath& sessionHandle, const PortalResults&, int32_t keysym,
                                      uint32_t state
-                                 ) { lookup(sessionHandle, true)->injectKeysym(static_cast<xkb_keysym_t>(keysym), state != 0); }),
+                                 ) {
+                    const auto session = lookup(sessionHandle, true);
+                    if (keysym < 0) {
+                      throw failure("Invalid keysym");
+                    }
+                    session->injectKeysym(static_cast<xkb_keysym_t>(keysym), state != 0U);
+                  }),
               sdbus::registerMethod("NotifyTouchDown")
                   .withInputParamNames("session_handle", "options", "stream", "slot", "x", "y")
-                  .implementedAs([this](const sdbus::ObjectPath&, const PortalResults&, uint32_t, uint32_t, double, double) {
-                    requireFrontend();
-                  }),
+                  .implementedAs(
+                      [this](const sdbus::ObjectPath&, const PortalResults&, uint32_t, uint32_t, double, double) {
+                        requireFrontend();
+                        throw failure("Touchscreen input is not supported");
+                      }
+                  ),
               sdbus::registerMethod("NotifyTouchMotion")
                   .withInputParamNames("session_handle", "options", "stream", "slot", "x", "y")
-                  .implementedAs([this](const sdbus::ObjectPath&, const PortalResults&, uint32_t, uint32_t, double, double) {
-                    requireFrontend();
-                  }),
+                  .implementedAs(
+                      [this](const sdbus::ObjectPath&, const PortalResults&, uint32_t, uint32_t, double, double) {
+                        requireFrontend();
+                        throw failure("Touchscreen input is not supported");
+                      }
+                  ),
               sdbus::registerMethod("NotifyTouchUp")
                   .withInputParamNames("session_handle", "options", "slot")
                   .implementedAs([this](const sdbus::ObjectPath&, const PortalResults&, uint32_t) {
                     requireFrontend();
+                    throw failure("Touchscreen input is not supported");
                   }),
               sdbus::registerProperty("AvailableDeviceTypes").withGetter([this] { return availableDeviceTypes(); }),
-              sdbus::registerProperty("version").withGetter([] { return uint32_t{2}; })
+              sdbus::registerProperty("version").withGetter([] { return uint32_t{2U}; })
           )
           .forInterface(kInterface);
     }

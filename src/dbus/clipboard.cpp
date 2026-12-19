@@ -6,12 +6,12 @@
 #include "wayland/wayland.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
-#include <cstdio>
 #include <ext-data-control-v1-client-protocol.h>
 #include <fcntl.h>
 #include <map>
-#include <print>
+#include <optional>
 #include <sdbus-c++/sdbus-c++.h>
 #include <set>
 #include <string>
@@ -27,6 +27,8 @@ namespace xdpu {
     constexpr char kInterface[] = "org.freedesktop.impl.portal.Clipboard";
     constexpr std::string_view kSessionPrefix = "/org/freedesktop/portal/desktop/session/";
     constexpr int kTransferTimeoutMs = 5000;
+    constexpr size_t kTransferLimit = 64;
+    constexpr size_t kRequestedLimit = 128;
 
     sdbus::Error failure(const char* message) {
       return sdbus::Error{sdbus::Error::Name{"org.freedesktop.portal.Error.Failed"}, message};
@@ -301,19 +303,27 @@ namespace xdpu {
 
     static void onSourceSend(void* data, ext_data_control_source_v1* source, const char* mimeType, int32_t fd) {
       auto& impl = *static_cast<Impl*>(data);
-      if (source != impl.currentSource || impl.ownerSession.empty() || !impl.enabledSessions.contains(impl.ownerSession)) {
+      if (source != impl.currentSource
+          || impl.ownerSession.empty()
+          || !impl.enabledSessions.contains(impl.ownerSession)
+          || impl.pendingTransfers.size() >= kTransferLimit) {
         ::close(fd);
         return;
       }
       uint32_t serial = impl.nextSerial++;
-      if (serial == 0) {
+      if (serial == 0U) {
         serial = impl.nextSerial++;
       }
       while (impl.pendingTransfers.contains(serial)) {
         serial = impl.nextSerial++;
       }
       const std::string sessionPath = impl.ownerSession;
-      const int timerId = impl.loop.addTimer(kTransferTimeoutMs, [&impl, serial] { impl.closeTransfer(serial); });
+      const int timerId = impl.loop.addTimer(kTransferTimeoutMs, [&impl, serial] {
+        if (const auto found = impl.pendingTransfers.find(serial); found != impl.pendingTransfers.end()) {
+          found->second.timerId = 0;
+        }
+        impl.closeTransfer(serial);
+      });
       impl.pendingTransfers.emplace(serial, PendingTransfer{.sessionPath = sessionPath, .fd = fd, .timerId = timerId});
       try {
         impl.object.emitSignal("SelectionTransfer")
@@ -347,9 +357,7 @@ namespace xdpu {
         impl.managerName = name;
         impl.ensureDevice();
       } else if (iface == wl_seat_interface.name && impl.seat == nullptr) {
-        impl.seat = static_cast<wl_seat*>(
-            wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u))
-        );
+        impl.seat = static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5U)));
         impl.seatName = name;
         impl.ensureDevice();
       }
@@ -390,8 +398,8 @@ namespace xdpu {
                   .withInputParamNames("session_handle", "options")
                   .implementedAs([this](const sdbus::ObjectPath& sessionHandle, const PortalResults&) {
                     frontend.require("clipboard");
-                    const std::string path{sessionHandle};
-                    if (!path.starts_with(kSessionPrefix)) {
+                    const std::string& path = sessionHandle;
+                    if (!path.starts_with(kSessionPrefix) || requestedSessions.size() >= kRequestedLimit) {
                       throw failure("Invalid clipboard session handle");
                     }
                     requestedSessions.insert(path);
@@ -399,7 +407,7 @@ namespace xdpu {
               sdbus::registerMethod("SetSelection")
                   .withInputParamNames("session_handle", "options")
                   .implementedAs([this](const sdbus::ObjectPath& sessionHandle, const PortalResults& options) {
-                    const std::string path{sessionHandle};
+                    const std::string& path = sessionHandle;
                     requireEnabled(path);
                     if (!isAvailable()) {
                       throw failure("The compositor does not support clipboard control");
@@ -413,6 +421,9 @@ namespace xdpu {
                         wayland.flush();
                       }
                       return;
+                    }
+                    if (!ownerSession.empty()) {
+                      closeTransfersForSession(ownerSession);
                     }
                     destroyCurrentSource();
                     currentSource = ext_data_control_manager_v1_create_data_source(manager);
@@ -435,7 +446,7 @@ namespace xdpu {
                   .withInputParamNames("session_handle", "serial")
                   .withOutputParamNames("fd")
                   .implementedAs([this](const sdbus::ObjectPath& sessionHandle, uint32_t serial) {
-                    const std::string path{sessionHandle};
+                    const std::string& path = sessionHandle;
                     requireEnabled(path);
                     const auto found = pendingTransfers.find(serial);
                     if (found == pendingTransfers.end() || found->second.sessionPath != path || found->second.fd < 0) {
@@ -447,7 +458,7 @@ namespace xdpu {
               sdbus::registerMethod("SelectionWriteDone")
                   .withInputParamNames("session_handle", "serial", "success")
                   .implementedAs([this](const sdbus::ObjectPath& sessionHandle, uint32_t serial, bool) {
-                    const std::string path{sessionHandle};
+                    const std::string& path = sessionHandle;
                     requireEnabled(path);
                     const auto found = pendingTransfers.find(serial);
                     if (found != pendingTransfers.end() && found->second.sessionPath == path) {
@@ -458,13 +469,13 @@ namespace xdpu {
                   .withInputParamNames("session_handle", "mime_type")
                   .withOutputParamNames("fd")
                   .implementedAs([this](const sdbus::ObjectPath& sessionHandle, const std::string& mimeType) {
-                    const std::string path{sessionHandle};
+                    const std::string& path = sessionHandle;
                     requireEnabled(path);
                     if (currentOffer == nullptr) {
                       throw failure("No clipboard selection is currently available");
                     }
-                    int fds[2] = {-1, -1};
-                    if (pipe2(fds, O_CLOEXEC) != 0) {
+                    std::array<int, 2> fds{-1, -1};
+                    if (pipe2(fds.data(), O_CLOEXEC) != 0) {
                       throw failure("Failed to create pipe for clipboard transfer");
                     }
                     ext_data_control_offer_v1_receive(currentOffer, mimeType.c_str(), fds[1]);
@@ -476,7 +487,7 @@ namespace xdpu {
                   .withParameters<sdbus::ObjectPath, PortalResults>("session_handle", "options"),
               sdbus::registerSignal("SelectionTransfer")
                   .withParameters<sdbus::ObjectPath, std::string, uint32_t>("session_handle", "mime_type", "serial"),
-              sdbus::registerProperty("version").withGetter([] { return uint32_t{1}; })
+              sdbus::registerProperty("version").withGetter([] { return uint32_t{1U}; })
           )
           .forInterface(kInterface);
     }
