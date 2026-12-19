@@ -83,7 +83,7 @@ Requires Meson >= 1.3 and a C++23 compiler.
 - libei >= 1.3 (pkg-config `libeis-1.0` for the daemon RemoteDesktop EIS backend, `libei-1.0` for tests)
 - xkbcommon
 
-The portal daemon forwards Umbriel's EIS connection FD and does not link libei itself. Pass `-Dtests=false` to Meson to omit test helpers and the test-only libei dependency. The Nix package supplies libei through its check inputs, and the development shell includes it for integration checks.
+The portal daemon links `libeis-1.0` for `RemoteDesktop` EIS support (and forwards Umbriel's EIS connection FD for `InputCapture`). Pass `-Dtests=false` to Meson to omit test helpers and the test-only `libei-1.0` dependency. The Nix package supplies `libei` through its build inputs, and the development shell includes it for integration checks.
 
 ### With just
 

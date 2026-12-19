@@ -174,7 +174,6 @@ namespace xdpu {
 
       uint32_t requestedTypes = kDeviceKeyboard | kDevicePointer;
       uint32_t grantedDevices = 0;
-      uint32_t persistMode = 0;
       bool devicesSelected = false;
       bool started = false;
       bool closed = false;
@@ -182,7 +181,6 @@ namespace xdpu {
       zwlr_virtual_pointer_v1* virtualPointer = nullptr;
       zwp_virtual_keyboard_v1* virtualKeyboard = nullptr;
       xkb_state* xkbState = nullptr;
-      bool keymapSent = false;
       bool pointerFrameDirty = false;
       std::set<uint32_t> pressedButtons;
       std::set<uint32_t> pressedKeys;
@@ -216,31 +214,40 @@ namespace xdpu {
             .forInterface(kSessionInterface);
       }
 
+      bool releaseHeldButtons(uint32_t time) {
+        if (virtualPointer == nullptr || pressedButtons.empty()) {
+          return false;
+        }
+        for (const uint32_t button : pressedButtons) {
+          zwlr_virtual_pointer_v1_button(virtualPointer, time, button, WL_POINTER_BUTTON_STATE_RELEASED);
+        }
+        pressedButtons.clear();
+        zwlr_virtual_pointer_v1_frame(virtualPointer);
+        pointerFrameDirty = false;
+        return true;
+      }
+
+      bool releaseHeldKeys(uint32_t time) {
+        if (virtualKeyboard == nullptr || pressedKeys.empty()) {
+          return false;
+        }
+        const auto keys = pressedKeys;
+        pressedKeys.clear();
+        for (const uint32_t keycode : keys) {
+          zwp_virtual_keyboard_v1_key(virtualKeyboard, time, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+          if (xkbState != nullptr) {
+            xkb_state_update_key(xkbState, keycode + 8, XKB_KEY_UP);
+          }
+        }
+        syncModifiers();
+        return true;
+      }
+
       void releaseHeldInputs() {
         const uint32_t time = nowMs();
-        bool needFlush = false;
-        if (virtualPointer != nullptr && !pressedButtons.empty()) {
-          for (const uint32_t button : pressedButtons) {
-            zwlr_virtual_pointer_v1_button(virtualPointer, time, button, WL_POINTER_BUTTON_STATE_RELEASED);
-          }
-          pressedButtons.clear();
-          zwlr_virtual_pointer_v1_frame(virtualPointer);
-          pointerFrameDirty = false;
-          needFlush = true;
-        }
-        if (virtualKeyboard != nullptr && !pressedKeys.empty()) {
-          const auto keys = pressedKeys;
-          pressedKeys.clear();
-          for (const uint32_t keycode : keys) {
-            zwp_virtual_keyboard_v1_key(virtualKeyboard, time, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
-            if (xkbState != nullptr) {
-              xkb_state_update_key(xkbState, keycode + 8, XKB_KEY_UP);
-            }
-          }
-          syncModifiers();
-          needFlush = true;
-        }
-        if (needFlush) {
+        const bool flushedButtons = releaseHeldButtons(time);
+        const bool flushedKeys = releaseHeldKeys(time);
+        if (flushedButtons || flushedKeys) {
           portal.wayland.flush();
         }
       }
@@ -291,7 +298,6 @@ namespace xdpu {
           xkb_state_unref(xkbState);
           xkbState = nullptr;
         }
-        keymapSent = false;
       }
 
       void close(bool backend) {
@@ -343,7 +349,6 @@ namespace xdpu {
             virtualKeyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, static_cast<uint32_t>(portal.keymapData.size())
         );
         ::close(fd);
-        keymapSent = true;
       }
 
       void syncModifiers() {
@@ -368,13 +373,15 @@ namespace xdpu {
         }
       }
 
-      void injectMotionAbsolute(double x, double y, bool flushNow) {
+      void injectMotionAbsolute(double x, double y, bool applyBoundsOffset, bool flushNow) {
         if (virtualPointer == nullptr || !std::isfinite(x) || !std::isfinite(y)) {
           return;
         }
         const DesktopBounds bounds = computeBounds(portal.wayland.outputs());
-        const double clampedX = std::clamp(x - bounds.minX, 0.0, static_cast<double>(bounds.width));
-        const double clampedY = std::clamp(y - bounds.minY, 0.0, static_cast<double>(bounds.height));
+        const double shiftedX = applyBoundsOffset ? (x - bounds.minX) : x;
+        const double shiftedY = applyBoundsOffset ? (y - bounds.minY) : y;
+        const double clampedX = std::clamp(shiftedX, 0.0, static_cast<double>(bounds.width));
+        const double clampedY = std::clamp(shiftedY, 0.0, static_cast<double>(bounds.height));
         zwlr_virtual_pointer_v1_motion_absolute(
             virtualPointer, nowMs(), static_cast<uint32_t>(std::llround(clampedX)),
             static_cast<uint32_t>(std::llround(clampedY)), bounds.width, bounds.height
@@ -611,15 +618,26 @@ namespace xdpu {
             break;
           }
           case EIS_EVENT_DEVICE_CLOSED:
-          case EIS_EVENT_DEVICE_STOP_EMULATING:
-            releaseHeldInputs();
+          case EIS_EVENT_DEVICE_STOP_EMULATING: {
+            struct eis_device* dev = eis_event_get_device(event);
+            const uint32_t time = nowMs();
+            bool flushed = false;
+            if (dev == eisPointer) {
+              flushed = releaseHeldButtons(time);
+            } else if (dev == eisKeyboard) {
+              flushed = releaseHeldKeys(time);
+            }
+            if (flushed) {
+              portal.wayland.flush();
+            }
             break;
+          }
           case EIS_EVENT_POINTER_MOTION:
             injectMotion(eis_event_pointer_get_dx(event), eis_event_pointer_get_dy(event), false);
             break;
           case EIS_EVENT_POINTER_MOTION_ABSOLUTE:
             injectMotionAbsolute(
-                eis_event_pointer_get_absolute_x(event), eis_event_pointer_get_absolute_y(event), false
+                eis_event_pointer_get_absolute_x(event), eis_event_pointer_get_absolute_y(event), false, false
             );
             break;
           case EIS_EVENT_BUTTON_BUTTON:
@@ -698,8 +716,12 @@ namespace xdpu {
         eisWatchId = portal.loop.addFd(eisFd, EPOLLIN | EPOLLERR | EPOLLHUP, [weak](uint32_t events) {
           if (const auto self = weak.lock()) {
             if ((events & (EPOLLERR | EPOLLHUP)) != 0) {
-              self->releaseHeldInputs();
-              self->teardownEis();
+              self->portal.defer([weak] {
+                if (const auto s = weak.lock()) {
+                  s->releaseHeldInputs();
+                  s->teardownEis();
+                }
+              });
               return;
             }
             self->handleEisEvents();
@@ -1059,7 +1081,7 @@ namespace xdpu {
                   .implementedAs([this](
                                      const sdbus::ObjectPath& sessionHandle, const PortalResults&, uint32_t, double x,
                                      double y
-                                 ) { lookup(sessionHandle, true)->injectMotionAbsolute(x, y, true); }),
+                                 ) { lookup(sessionHandle, true)->injectMotionAbsolute(x, y, true, true); }),
               sdbus::registerMethod("NotifyPointerButton")
                   .withInputParamNames("session_handle", "options", "button", "state")
                   .implementedAs([this](
