@@ -1,5 +1,6 @@
 #include "picker/request.h"
 
+#include <algorithm>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <print>
@@ -78,6 +79,7 @@ namespace xdpu::picker {
               .width = jsonInt(output, "width"),
               .height = jsonInt(output, "height"),
               .focused = jsonBool(output, "focused"),
+              .isDefault = jsonBool(output, "default"),
           });
         }
       }
@@ -100,6 +102,24 @@ namespace xdpu::picker {
     }
 
     return request;
+  }
+
+  std::optional<std::size_t> initialSelectedOutput(const ShareRequest& request) {
+    if (request.multiple || !request.showMonitors) {
+      return std::nullopt;
+    }
+
+    auto preferred = std::ranges::find_if(request.outputs, &OutputItem::isDefault);
+    if (preferred == request.outputs.end()) {
+      preferred = std::ranges::find_if(request.outputs, &OutputItem::focused);
+    }
+    if (preferred != request.outputs.end()) {
+      return static_cast<std::size_t>(preferred - request.outputs.begin());
+    }
+    if (request.outputs.size() == 1) {
+      return 0;
+    }
+    return std::nullopt;
   }
 
 } // namespace xdpu::picker
