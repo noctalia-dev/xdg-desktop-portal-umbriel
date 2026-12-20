@@ -22,6 +22,8 @@ gbm_dep = dependency('gbm')
 cairo_dep = dependency('cairo')
 tomlplusplus_dep = dependency('tomlplusplus')
 nlohmann_json_dep = dependency('nlohmann_json')
+libeis_dep = dependency('libeis-1.0', version: '>=1.3')
+xkbcommon_dep = dependency('xkbcommon')
 
 # The share picker uses the noctalia-ui copy in lib/ (refreshed by tools/sync-lib.sh).
 if get_option('picker')
@@ -45,6 +47,9 @@ protocols = {
   'umbriel-input-capture-v1':     meson.current_source_dir() / 'protocols/umbriel-input-capture-v1.xml',
   'umbriel-global-shortcuts-v1':  meson.current_source_dir() / 'protocols/umbriel-global-shortcuts-v1.xml',
   'umbriel-output-region-capture-v1': meson.current_source_dir() / 'protocols/umbriel-output-region-capture-v1.xml',
+  'ext-data-control-v1':              wp_dir / 'staging/ext-data-control/ext-data-control-v1.xml',
+  'wlr-virtual-pointer-unstable-v1':  meson.current_source_dir() / 'protocols/wlr-virtual-pointer-unstable-v1.xml',
+  'virtual-keyboard-unstable-v1':     meson.current_source_dir() / 'protocols/virtual-keyboard-unstable-v1.xml',
 }
 
 protocol_sources = []
@@ -91,7 +96,9 @@ daemon_sources = files(
   'src/loop/loop.cpp',
   'src/config/config.cpp',
   'src/dbus/dbus.cpp',
+  'src/dbus/clipboard.cpp',
   'src/dbus/input_capture.cpp',
+  'src/dbus/remote_desktop.cpp',
   'src/dbus/global_shortcuts.cpp',
   'src/dbus/global_shortcuts_credentials.cpp',
   'src/dbus/screenshot.cpp',
@@ -117,6 +124,8 @@ portal_daemon = executable(
     cairo_dep,
     tomlplusplus_dep,
     nlohmann_json_dep,
+    libeis_dep,
+    xkbcommon_dep,
   ],
   install: true,
   install_dir: get_option('libexecdir'),
@@ -227,6 +236,51 @@ if get_option('tests')
     ],
   )
   test('pipewire-buffer-params', buffer_params_test)
+
+  ext_data_control_server_h = custom_target(
+    'ext-data-control-v1-server-protocol.h',
+    input: protocols['ext-data-control-v1'],
+    output: 'ext-data-control-v1-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+  virtual_pointer_server_h = custom_target(
+    'wlr-virtual-pointer-unstable-v1-server-protocol.h',
+    input: protocols['wlr-virtual-pointer-unstable-v1'],
+    output: 'wlr-virtual-pointer-unstable-v1-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+  virtual_keyboard_server_h = custom_target(
+    'virtual-keyboard-unstable-v1-server-protocol.h',
+    input: protocols['virtual-keyboard-unstable-v1'],
+    output: 'virtual-keyboard-unstable-v1-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+  remote_desktop_clipboard_test = executable(
+    'remote-desktop-clipboard-test',
+    files(
+      'tests/remote_desktop_clipboard.cpp',
+      'src/dbus/clipboard.cpp',
+      'src/dbus/remote_desktop.cpp',
+      'src/wayland/wayland.cpp',
+      'src/loop/loop.cpp',
+    ) + protocol_sources + [ext_data_control_server_h, virtual_pointer_server_h, virtual_keyboard_server_h],
+    include_directories: [include_directories('src'), include_directories('.')],
+    dependencies: [
+      sdbus_dep,
+      wayland_client_dep,
+      dependency('wayland-server'),
+      libdrm_dep,
+      nlohmann_json_dep,
+      libeis_dep,
+      libei_test_dep,
+      xkbcommon_dep,
+    ],
+  )
+  test(
+    'remote-desktop-clipboard',
+    find_program('dbus-run-session'),
+    args: ['--config-file=' + dbus_session_config, '--', remote_desktop_clipboard_test],
+  )
 
   if get_option('picker')
     picker_theme_test = executable(

@@ -9,6 +9,7 @@ namespace sdbus {
 
 namespace xdpu {
 
+  class ClipboardPortal;
   class Loop;
   class WaylandContext;
 
@@ -16,7 +17,10 @@ namespace xdpu {
   // permission decision; this backend forwards the approved connection FD.
   class InputCapturePortal {
   public:
-    InputCapturePortal(Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, WaylandContext& wayland);
+    InputCapturePortal(
+        Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, WaylandContext& wayland,
+        ClipboardPortal& clipboard
+    );
     ~InputCapturePortal();
 
     InputCapturePortal(const InputCapturePortal&) = delete;

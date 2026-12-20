@@ -1,5 +1,6 @@
 #include "dbus/input_capture.h"
 
+#include "dbus/clipboard.h"
 #include "dbus/frontend.h"
 #include "dbus/request.h"
 #include "loop/loop.h"
@@ -235,6 +236,7 @@ namespace xdpu {
         if (std::exchange(closed, true)) {
           return;
         }
+        portal.clipboard.closeSession(path);
         if (capture != nullptr) {
           umbriel_input_capture_session_v1_destroy(capture);
           capture = nullptr;
@@ -270,7 +272,7 @@ namespace xdpu {
         PortalResults results;
         if (status == 0) {
           results.emplace("capabilities", sdbus::Variant{capabilities & kCapabilities});
-          results.emplace("clipboard_enabled", sdbus::Variant{false});
+          results.emplace("clipboard_enabled", sdbus::Variant{session.portal.clipboard.enableForSession(session.path)});
           const auto found = session.operations.find(id);
           if (found != session.operations.end()
               && found->second->kind == OperationKind::Start
@@ -417,6 +419,7 @@ namespace xdpu {
     sdbus::IConnection& connection;
     sdbus::IObject& object;
     WaylandContext& wayland;
+    ClipboardPortal& clipboard;
     Frontend frontend;
     wl_registry* registry = nullptr;
     umbriel_input_capture_manager_v1* manager = nullptr;
@@ -425,8 +428,11 @@ namespace xdpu {
     std::vector<int> deferred;
     std::set<std::string> transientScopes;
 
-    Impl(Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, WaylandContext& wayland)
-        : loop(loop), connection(connection), object(object), wayland(wayland),
+    Impl(
+        Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, WaylandContext& wayland,
+        ClipboardPortal& clipboard
+    )
+        : loop(loop), connection(connection), object(object), wayland(wayland), clipboard(clipboard),
           frontend(connection, [this](const std::string& name, const std::string& owner, bool changed) {
             if (changed) {
               closeAll();
@@ -789,9 +795,10 @@ namespace xdpu {
   };
 
   InputCapturePortal::InputCapturePortal(
-      Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, WaylandContext& wayland
+      Loop& loop, sdbus::IConnection& connection, sdbus::IObject& object, WaylandContext& wayland,
+      ClipboardPortal& clipboard
   )
-      : m_impl(std::make_unique<Impl>(loop, connection, object, wayland)) {}
+      : m_impl(std::make_unique<Impl>(loop, connection, object, wayland, clipboard)) {}
 
   InputCapturePortal::~InputCapturePortal() = default;
 

@@ -6,6 +6,8 @@ An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend f
 
 - `org.freedesktop.impl.portal.GlobalShortcuts` (version 2 when the shortcut editor is installed)
 - `org.freedesktop.impl.portal.InputCapture` (version 2)
+- `org.freedesktop.impl.portal.RemoteDesktop` (version 2, draft — pending compositor consent design)
+- `org.freedesktop.impl.portal.Clipboard` (version 1, draft — pending compositor consent design)
 - `org.freedesktop.impl.portal.ScreenCast`
 - `org.freedesktop.impl.portal.Screenshot`
 
@@ -53,9 +55,9 @@ InputCapture version 2 supports keyboard and pointer capture for input-sharing a
 | Logical output zones and exterior edge barriers | Supported, including negative coordinates and mixed output scales           |
 | Permission approval                             | Required unless a valid remembered grant is restored                        |
 | Permission persistence and restore tokens       | Supported, with explicit consent for application-lifetime or durable grants |
-| Clipboard sharing                               | Unsupported                                                                 |
+| Clipboard sharing                               | Supported via `org.freedesktop.impl.portal.Clipboard`                       |
 | Touchscreen, tablet, and gesture capture        | Unsupported                                                                 |
-| RemoteDesktop input injection                   | Unsupported by this portal                                                  |
+| RemoteDesktop input injection                   | Supported via `org.freedesktop.impl.portal.RemoteDesktop`                   |
 
 Permission is enforced by Umbriel. Press Enter on a physical keyboard to allow one capture session. When the application requests persistence, physical **R** remembers approval for the lifetime shown: while the application runs, or until revoked. Another non-modifier key or a pointer click denies it. The displayed application label is a claim rather than a verified identity. Restore tokens work for any compatible application, including empty application identifiers; names alone never restore access. Press **Ctrl+Alt+Escape** on a physical keyboard to stop active capture and restore local control. Session close, application or portal failure, locking, and session deactivation also stop capture.
 
@@ -78,9 +80,10 @@ Requires Meson >= 1.3 and a C++23 compiler.
 - cairo
 - tomlplusplus
 - For the share picker (`-Dpicker=false` omits it): EGL, GLESv2, wayland-egl, freetype2, fontconfig, cairo-ft, pango (>= 1.50), harfbuzz, xkbcommon, glib-2.0, nlohmann_json, and the `stb/stb_image_resize2.h` header
-- libei >= 1.3 (pkg-config `libei-1.0`, only when tests are enabled, for the input-capture receiver helper)
+- libei >= 1.3 (pkg-config `libeis-1.0` for the daemon RemoteDesktop EIS backend, `libei-1.0` for tests)
+- xkbcommon
 
-The portal daemon forwards Umbriel's EIS connection FD and does not link libei itself. Pass `-Dtests=false` to Meson to omit test helpers and the test-only libei dependency. The Nix package supplies libei through its check inputs, and the development shell includes it for integration checks.
+The portal daemon links `libeis-1.0` for `RemoteDesktop` EIS support (and forwards Umbriel's EIS connection FD for `InputCapture`). Pass `-Dtests=false` to Meson to omit test helpers and the test-only `libei-1.0` dependency. The Nix package supplies `libei` through its build inputs, and the development shell includes it for integration checks.
 
 ### With just
 
