@@ -325,7 +325,7 @@ namespace xdpu {
       try {
         inhibition->inhibitorFd = inhibitLogin1(activeFlags, who, reason);
       } catch (const sdbus::Error&) {
-        if (activeFlags != kInhibitIdle) {
+        if (!idle) {
           throw;
         }
         try {

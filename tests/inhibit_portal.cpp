@@ -1,4 +1,3 @@
-#include "dbus/frontend.h"
 #include "dbus/inhibit.h"
 #include "dbus/request.h"
 #include "loop/loop.h"
@@ -522,14 +521,18 @@ namespace {
   void testLogin1Failure() {
     Fixture fixture;
     fixture.login1.failInhibit(true);
+
     expectDbusError(
-        [&] { fixture.inhibit("combined_login1_failure", kSuspend | kIdle); },
-        "a failed logind request must fail the combined inhibit request"
+        [&] { fixture.inhibit("suspend_without_logind", kSuspend); }, "suspend alone must fail without logind"
     );
-    check(fixture.screensaver.inhibitCalls() == 0, "a failed request must not reach the screensaver");
+    check(fixture.screensaver.inhibitCalls() == 0, "suspend alone must not reach the screensaver");
+
+    fixture.inhibit("combined_without_logind", kSuspend | kIdle);
+    check(fixture.screensaver.inhibitCalls() == 1, "combined flags must fall back to the screensaver");
 
     fixture.inhibit("idle_without_logind", kIdle);
-    check(fixture.screensaver.inhibitCalls() == 1, "idle must still work through the screensaver alone");
+    check(fixture.screensaver.inhibitCalls() == 2, "idle must work through the screensaver alone");
+
     fixture.screensaver.failInhibit(true);
     expectDbusError([&] { fixture.inhibit("nothing", kIdle); }, "idle must fail when both services fail");
   }
