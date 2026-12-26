@@ -141,6 +141,19 @@ if get_option('tests')
   )
   test('output-selection', output_selection_test)
 
+  inhibit_portal_test = executable(
+    'inhibit-portal-test',
+    files(
+      'tests/inhibit_portal.cpp',
+      'src/dbus/inhibit.cpp',
+      'src/dbus/request.cpp',
+      'src/loop/loop.cpp',
+    ),
+    include_directories: include_directories('src'),
+    dependencies: [sdbus_dep],
+  )
+  test('inhibit-portal', find_program('dbus-run-session'), args: ['--', inhibit_portal_test])
+
   global_shortcuts_server_h = custom_target(
     'global-shortcuts-server-protocol.h',
     input: protocols['umbriel-global-shortcuts-v1'],
