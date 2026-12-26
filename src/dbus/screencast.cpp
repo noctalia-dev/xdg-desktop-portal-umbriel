@@ -1,6 +1,7 @@
 #include "dbus/screencast.h"
 
 #include "config/config.h"
+#include "dbus/output_selection.h"
 #include "dbus/request.h"
 #include "dbus/session.h"
 #include "loop/loop.h"
@@ -95,7 +96,8 @@ namespace xdpu {
       return it == toplevels.end() ? nullptr : &*it;
     }
 
-    Session::Selection selectionForOutput(const OutputInfo& output) {
+    Session::Selection
+    selectionForOutput(const OutputInfo& output, std::optional<CaptureRegion> region = std::nullopt) {
       Session::Selection selection;
       selection.kind = Session::SourceKind::Monitor;
       selection.output = output.name;
@@ -107,6 +109,14 @@ namespace xdpu {
       selection.y = logical ? output.logicalY : output.y;
       selection.width = logical ? output.logicalWidth : output.width;
       selection.height = logical ? output.logicalHeight : output.height;
+      if (region) {
+        selection.title = std::format("{} region", output.name);
+        selection.x += region->x;
+        selection.y += region->y;
+        selection.width = region->width;
+        selection.height = region->height;
+        selection.region = region;
+      }
       return selection;
     }
 
@@ -263,44 +273,6 @@ namespace xdpu {
       return matches;
     }
 
-    // A chooser region names its output and gives the rectangle in that output's logical coordinates. It is
-    // clipped to the output.
-    std::optional<Session::Selection> selectionForRegion(const WaylandContext& wayland, const nlohmann::json& value) {
-      const OutputInfo* output = findOutput(wayland, value.value("output", ""));
-      if (output == nullptr || output->logicalWidth <= 0 || output->logicalHeight <= 0) {
-        return std::nullopt;
-      }
-      const int32_t x = value.value("x", 0);
-      const int32_t y = value.value("y", 0);
-      const int32_t width = value.value("width", 0);
-      const int32_t height = value.value("height", 0);
-      if (width <= 0 || height <= 0) {
-        return std::nullopt;
-      }
-      const int32_t left = std::clamp(x, 0, output->logicalWidth);
-      const int32_t top = std::clamp(y, 0, output->logicalHeight);
-      const auto right = static_cast<int32_t>(std::min<int64_t>(static_cast<int64_t>(x) + width, output->logicalWidth));
-      const auto bottom =
-          static_cast<int32_t>(std::min<int64_t>(static_cast<int64_t>(y) + height, output->logicalHeight));
-      if (right <= left || bottom <= top) {
-        return std::nullopt;
-      }
-
-      Session::Selection selection = selectionForOutput(*output);
-      selection.title = std::format("{} region", output->name);
-      selection.x = output->logicalX + left;
-      selection.y = output->logicalY + top;
-      selection.width = right - left;
-      selection.height = bottom - top;
-      selection.region = CaptureRegion{
-          .x = left,
-          .y = top,
-          .width = selection.width,
-          .height = selection.height,
-      };
-      return selection;
-    }
-
     SelectionRequest parseChooserSelections(const WaylandContext& wayland, std::string_view output, bool multiple) {
       const std::string line = firstLine(output);
       if (line.empty()) {
@@ -319,19 +291,12 @@ namespace xdpu {
           if (!value.is_object()) {
             continue;
           }
-          const std::string kind = value.value("kind", "");
-          if (kind == "monitor") {
-            if (const OutputInfo* outputInfo = findOutput(wayland, value.value("output", ""))) {
-              selections.push_back(selectionForOutput(*outputInfo));
-            }
-          } else if (kind == "window") {
+          if (value.value("kind", "") == "window") {
             if (const ToplevelInfo* toplevel = findToplevelByIdentifier(wayland, value.value("identifier", ""))) {
               selections.push_back(selectionForToplevel(*toplevel));
             }
-          } else if (kind == "region") {
-            if (auto region = selectionForRegion(wayland, value)) {
-              selections.push_back(std::move(*region));
-            }
+          } else if (const auto target = parseOutputSelection(value, wayland.outputs())) {
+            selections.push_back(selectionForOutput(target->output, target->region));
           }
 
           if (!multiple && !selections.empty()) {
