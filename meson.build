@@ -92,6 +92,7 @@ daemon_sources = files(
   'src/config/config.cpp',
   'src/dbus/dbus.cpp',
   'src/dbus/input_capture.cpp',
+  'src/dbus/inhibit.cpp',
   'src/dbus/global_shortcuts.cpp',
   'src/dbus/global_shortcuts_credentials.cpp',
   'src/dbus/screenshot.cpp',
