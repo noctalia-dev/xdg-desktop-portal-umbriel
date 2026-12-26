@@ -243,7 +243,8 @@ namespace xdpu {
         screenSaver->callMethodAsync("GetActive")
             .onInterface(kScreenSaverInterface)
             .withTimeout(kCallTimeout)
-            .uponReplyInvoke([this, path](std::optional<sdbus::Error> const& error, bool active) {
+            // NOLINTNEXTLINE(performance-unnecessary-value-param): sdbus-c++ 2.1 needs it by value
+            .uponReplyInvoke([this, path](std::optional<sdbus::Error> error, bool active) {
               if (monitors.contains(path)) {
                 emitStateChanged(path, error ? lastActive : std::optional<bool>{active});
               }
