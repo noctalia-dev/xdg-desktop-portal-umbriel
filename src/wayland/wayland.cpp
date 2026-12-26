@@ -1213,8 +1213,11 @@ namespace xdpu {
 
   void WaylandContext::setFocusedOutput(std::optional<std::string> name) { m_impl->focusedOutput = std::move(name); }
 
-  std::string WaylandContext::buildChooserJson(uint32_t sourceTypes, bool multiple) const {
+  std::string WaylandContext::buildChooserJson(uint32_t sourceTypes, bool multiple, ChooserPurpose purpose) const {
     nlohmann::json request;
+    if (purpose == ChooserPurpose::Screenshot) {
+      request["screenshot"] = true;
+    }
     request["multiple"] = multiple;
     request["types"] = nlohmann::json::array();
     request["outputs"] = nlohmann::json::array();

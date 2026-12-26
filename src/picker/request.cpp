@@ -49,6 +49,7 @@ namespace xdpu::picker {
         return request;
       }
 
+      request.screenshot = jsonBool(root, "screenshot");
       request.multiple = jsonBool(root, "multiple");
 
       const auto types = root.find("types");
