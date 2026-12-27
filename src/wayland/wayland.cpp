@@ -354,6 +354,8 @@ namespace xdpu {
     }
     if (source != nullptr) {
       ext_image_capture_source_v1_destroy(source);
+      // D-Bus can close a share with no further Wayland events to flush it (screencast_pipewire_restart.sh).
+      impl.owner.flush();
     }
   }
 
