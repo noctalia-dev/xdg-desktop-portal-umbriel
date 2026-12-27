@@ -137,8 +137,7 @@ namespace {
       }
       try {
         if (m_bus && !m_session.empty()) {
-          auto session = sdbus::createProxy(*m_bus, sdbus::ServiceName{kService}, m_session);
-          session->callMethod("Close").onInterface("org.freedesktop.impl.portal.Session");
+          closeSession();
         }
       } catch (const std::exception&) {
       }
@@ -155,6 +154,12 @@ namespace {
     }
 
   private:
+    void closeSession() {
+      auto session = sdbus::createProxy(*m_bus, sdbus::ServiceName{kService}, m_session);
+      session->callMethod("Close").onInterface("org.freedesktop.impl.portal.Session");
+      m_session.clear();
+    }
+
     void probeStart(const std::string& request, uint32_t& response, Dict& results) {
       bool replied = false;
       std::optional<sdbus::Error> failure;
@@ -335,6 +340,14 @@ namespace {
         command >> action;
         if (action == "quit") {
           pw_main_loop_quit(self.m_loop);
+        } else if (action == "close-session") {
+          try {
+            self.closeSession();
+            std::println("session closed");
+          } catch (const std::exception& error) {
+            self.fail(error.what());
+            return;
+          }
         } else if (action == "expect") {
           command >> self.m_expectation >> self.m_width >> self.m_height >> std::hex;
           for (uint32_t& pixel : self.m_pixels) {

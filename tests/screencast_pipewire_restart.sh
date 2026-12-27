@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for executable in "$UMBRIEL" "$PORTAL" "$CLIENT" "$BUILD/tests/unmap-client"; do
+for executable in "$UMBRIEL" "$PORTAL" "$CLIENT" "$BUILD/tests/unmap-client" "$BUILD/tests/capture-client"; do
   [[ -x $executable ]] || {
     echo "Missing executable: $executable"
     exit 2
@@ -103,7 +103,7 @@ wait_log() {
   return 1
 }
 
-# Every share captures the whole output, which this window fills with red.
+# Fill the output with red so the capture outline stands out.
 FILL_COLOR=0xFFFF0000 "$BUILD/tests/unmap-client" screencast-restart 640 360 >"$RUNTIME/window.log" 2>&1 &
 PIDS+=("$!")
 wait_log "$RUNTIME/window.log" mapped
@@ -112,8 +112,9 @@ wait_log "$RUNTIME/window.log" mapped
 cat >"$RUNTIME/choose" <<'CHOOSER'
 #!/usr/bin/env bash
 cat >/dev/null
-printf '%s\n' '{"selections":[{"kind":"monitor","output":"HEADLESS-1"}]}'
+cat "$XDG_RUNTIME_DIR/selection.json"
 CHOOSER
+printf '%s\n' '{"selections":[{"kind":"monitor","output":"HEADLESS-1"}]}' >"$RUNTIME/selection.json"
 chmod +x "$RUNTIME/choose"
 cat >"$XDG_CONFIG_HOME/xdg-desktop-portal-umbriel/config.toml" <<CONFIG
 [screencast]
@@ -192,7 +193,7 @@ share() {
     if pw-link -i | grep -q 'umbriel-screencast-test:input_1'; then break; fi
     sleep 0.025
   done
-  printf 'expect %s 640 360 ff0000 ff0000 ff0000 ff0000\n' "$name" >&"$fd"
+  printf 'expect %s %s %s ff0000 ff0000 ff0000 ff0000\n' "$name" "${2:-640}" "${3:-360}" >&"$fd"
   wait_log "$log" "expecting label=$name "
   pw-link 'umbriel-screen-capture:capture_1' 'umbriel-screencast-test:input_1'
   wait_log "$log" "matched label=$name node=$node "
@@ -303,7 +304,19 @@ kill -KILL "$PIPEWIRE_PID"
 wait "$PIPEWIRE_PID" || true
 expect_probe disconnected 2
 start_pipewire
-share recovered
+printf '%s\n' '{"selections":[{"kind":"region","output":"HEADLESS-1","x":64,"y":64,"width":320,"height":180}]}' \
+  >"$RUNTIME/selection.json"
+share recovered 320 180
+
+# Watch the left edge while the frontend stays connected. Losing its bus name
+# can flush pending Wayland requests and hide a stale outline.
+CAPTURE_PROBES="63 100" "$BUILD/tests/capture-client" --output HEADLESS-1 >"$RUNTIME/outline.log" 2>&1 &
+PIDS+=("$!")
+wait_log "$RUNTIME/outline.log" 'x=63 y=100 rgb=40c057'
+printf 'close-session\n' >&"${SHARE_FD[recovered]}"
+wait_log "$RUNTIME/client-recovered.log" 'session closed'
+wait_log "$RUNTIME/outline.log" 'x=63 y=100 rgb=ff0000'
+require_portal
 printf 'quit\n' >&"${SHARE_FD[recovered]}"
 wait "${SHARE_PID[recovered]}"
 SUCCESS=1
