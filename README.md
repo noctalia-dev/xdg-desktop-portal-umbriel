@@ -53,7 +53,7 @@ InputCapture version 2 supports keyboard and pointer capture for input-sharing a
 | Logical output zones and exterior edge barriers | Supported, including negative coordinates and mixed output scales           |
 | Permission approval                             | Required unless a valid remembered grant is restored                        |
 | Permission persistence and restore tokens       | Supported, with explicit consent for application-lifetime or durable grants |
-| Clipboard sharing                               | Unsupported                                                                 |
+| Clipboard sharing                               | Supported through `org.freedesktop.portal.Clipboard`, see below             |
 | Touchscreen, tablet, and gesture capture        | Unsupported                                                                 |
 | RemoteDesktop input injection                   | Unsupported by this portal                                                  |
 
@@ -61,7 +61,9 @@ Permission is enforced by Umbriel. Press Enter on a physical keyboard to allow o
 
 A matching Umbriel build providing version 2 of `umbriel_input_capture_manager_v1` is required. This private bridge version is independent of the public InputCapture API version. The backend accepts control calls only from the desktop portal frontend's current D-Bus owner; applications should use `org.freedesktop.portal.InputCapture` through `xdg-desktop-portal`.
 
-The application must request persistence and retain its portal restore token. Expired, revoked, malformed, or expanded grants require fresh physical approval. Clipboard sharing remains unsupported. Manage remembered grants with `umbriel input-capture-permissions` and `umbriel input-capture-revoke <id>` or `umbriel input-capture-revoke all`. Durable credentials remain in the compositor's private state store; permission listings do not expose them.
+The application must request persistence and retain its portal restore token. Expired, revoked, malformed, or expanded grants require fresh physical approval. Manage remembered grants with `umbriel input-capture-permissions` and `umbriel input-capture-revoke <id>` or `umbriel input-capture-revoke all`. Durable credentials remain in the compositor's private state store; permission listings do not expose them.
+
+A session that calls `RequestClipboard()` between `CreateSession2()` and `Start()` gets the clipboard together with the input capture grant: `Start()` reports `clipboard_enabled`. The backend reads and sets the seat's regular clipboard through `ext-data-control-v1`, so the compositor must offer that global. The frontend limits `SetSelection()` and `SelectionRead()` to times when capture is active. Selection changes reach the session as `SelectionOwnerChanged`. When the session closes, a selection it still owns is dropped.
 
 ## Building
 

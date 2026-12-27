@@ -23,6 +23,7 @@
 
 namespace {
   constexpr char kInterface[] = "org.freedesktop.portal.InputCapture";
+  constexpr char kClipboardInterface[] = "org.freedesktop.portal.Clipboard";
   using Dict = std::map<std::string, sdbus::Variant>;
   using Zone = sdbus::Struct<uint32_t, uint32_t, int32_t, int32_t>;
 
@@ -65,6 +66,44 @@ namespace {
               std::println("zones-changed invalidated={}", options.at("zone_set").get<uint32_t>());
             }
           });
+      m_portal->uponSignal("SelectionOwnerChanged")
+          .onInterface(kClipboardInterface)
+          .call([this](const sdbus::ObjectPath& session, Dict options) {
+            if (session != m_session) {
+              return;
+            }
+            const bool owner = options.contains("session_is_owner") && options.at("session_is_owner").get<bool>();
+            std::string types;
+            if (options.contains("mime_types")) {
+              for (const auto& type : options.at("mime_types").get<std::vector<std::string>>()) {
+                types += (types.empty() ? "" : ",") + type;
+              }
+            }
+            std::println("clipboard-owner-changed owner={} mime_types={}", owner ? 1 : 0, types);
+          });
+      m_portal->uponSignal("SelectionTransfer")
+          .onInterface(kClipboardInterface)
+          .call([this](const sdbus::ObjectPath& session, const std::string& mimeType, uint32_t serial) {
+            if (session != m_session) {
+              return;
+            }
+            std::println("clipboard-transfer mime_type={} serial={}", mimeType, serial);
+            const auto found = m_clipboardContent.find(mimeType);
+            bool success = false;
+            if (found != m_clipboardContent.end()) {
+              sdbus::UnixFd fd;
+              m_portal->callMethod("SelectionWrite")
+                  .onInterface(kClipboardInterface)
+                  .withArguments(m_session, serial)
+                  .storeResultsTo(fd);
+              const std::string& text = found->second;
+              success = write(fd.get(), text.data(), text.size()) == static_cast<ssize_t>(text.size());
+            }
+            m_portal->callMethod("SelectionWriteDone")
+                .onInterface(kClipboardInterface)
+                .withArguments(m_session, serial, success);
+            std::println("clipboard-written serial={} success={}", serial, success ? 1 : 0);
+          });
       sdbus::Variant version;
       m_portal->callMethod("Get")
           .onInterface("org.freedesktop.DBus.Properties")
@@ -91,7 +130,12 @@ namespace {
       createSession();
     }
 
-    ~Client() { clearReceiver(); }
+    ~Client() {
+      clearReceiver();
+      if (m_readFd >= 0) {
+        close(m_readFd);
+      }
+    }
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
@@ -108,10 +152,14 @@ namespace {
         pollfd fds[]{
             {.fd = busPoll.fd, .events = busPoll.events, .revents = 0},
             {.fd = STDIN_FILENO, .events = POLLIN, .revents = 0},
-            {.fd = m_receiver != nullptr ? ei_get_fd(m_receiver) : -1, .events = POLLIN, .revents = 0}
+            {.fd = m_receiver != nullptr ? ei_get_fd(m_receiver) : -1, .events = POLLIN, .revents = 0},
+            {.fd = m_readFd, .events = POLLIN, .revents = 0}
         };
-        if (poll(fds, 3, 100) < 0 && errno != EINTR) {
+        if (poll(fds, 4, 100) < 0 && errno != EINTR) {
           throw std::runtime_error("poll failed");
+        }
+        if ((fds[3].revents & (POLLIN | POLLHUP)) != 0) {
+          drainClipboardRead();
         }
         if ((fds[1].revents & POLLIN) != 0) {
           char bytes[2048];
@@ -387,6 +435,45 @@ namespace {
           throw std::runtime_error("untrusted client cancelled a pending capture request");
         }
         std::puts("untrusted-cancel rejected");
+      } else if (action == "request-clipboard") {
+        m_portal->callMethod("RequestClipboard").onInterface(kClipboardInterface).withArguments(m_session, Dict{});
+        std::puts("requested clipboard");
+      } else if (action == "clipboard-set") {
+        // clipboard-set MIME TEXT...: offers TEXT as MIME; with no MIME, clears the selection.
+        std::string mimeType;
+        input >> mimeType;
+        std::string text;
+        std::getline(input >> std::ws, text);
+        m_clipboardContent.clear();
+        std::vector<std::string> mimeTypes;
+        if (!mimeType.empty()) {
+          m_clipboardContent.emplace(mimeType, text);
+          mimeTypes.push_back(mimeType);
+        }
+        m_portal->callMethod("SetSelection")
+            .onInterface(kClipboardInterface)
+            .withArguments(m_session, Dict{{"mime_types", sdbus::Variant(mimeTypes)}});
+        std::println("requested clipboard-set mime_type={}", mimeType);
+      } else if (action == "clipboard-read") {
+        std::string mimeType;
+        if (!(input >> mimeType)) {
+          throw std::runtime_error("clipboard-read requires a mime type");
+        }
+        if (m_readFd >= 0) {
+          throw std::runtime_error("a clipboard read is already running");
+        }
+        sdbus::UnixFd fd;
+        m_portal->callMethod("SelectionRead")
+            .onInterface(kClipboardInterface)
+            .withArguments(m_session, mimeType)
+            .storeResultsTo(fd);
+        m_readFd = dup(fd.get());
+        if (m_readFd < 0 || fcntl(m_readFd, F_SETFL, O_NONBLOCK) != 0) {
+          throw std::runtime_error("cannot take the clipboard read fd");
+        }
+        m_readMimeType = mimeType;
+        m_readContent.clear();
+        std::println("requested clipboard-read mime_type={}", mimeType);
       } else if (action == "mark") {
         std::string marker;
         input >> marker;
@@ -402,6 +489,24 @@ namespace {
       } else {
         throw std::runtime_error("unknown command: " + line);
       }
+    }
+
+    void drainClipboardRead() {
+      char bytes[4096];
+      while (true) {
+        const ssize_t count = read(m_readFd, bytes, sizeof(bytes));
+        if (count > 0) {
+          m_readContent.append(bytes, static_cast<size_t>(count));
+          continue;
+        }
+        if (count < 0 && (errno == EAGAIN || errno == EINTR)) {
+          return;
+        }
+        break;
+      }
+      close(m_readFd);
+      m_readFd = -1;
+      std::println("clipboard-content mime_type={} text={}", m_readMimeType, m_readContent);
     }
 
     void drainEi() {
@@ -508,6 +613,10 @@ namespace {
     uint32_t m_serial = 0;
     uint32_t m_zoneSet = 0;
     uint32_t m_activation = 0;
+    std::map<std::string, std::string> m_clipboardContent;
+    int m_readFd = -1;
+    std::string m_readMimeType;
+    std::string m_readContent;
     bool m_done = false;
   };
 } // namespace
