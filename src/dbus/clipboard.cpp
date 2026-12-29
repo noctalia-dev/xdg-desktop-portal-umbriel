@@ -240,10 +240,13 @@ namespace xdpu {
 
   void ClipboardPortal::add(const std::string& session) { m_impl->sessions.try_emplace(session); }
 
-  void ClipboardPortal::endRequests(const std::string& session) {
-    if (const auto found = m_impl->sessions.find(session); found != m_impl->sessions.end()) {
-      found->second.acceptsRequest = false;
+  bool ClipboardPortal::endRequests(const std::string& session) {
+    const auto found = m_impl->sessions.find(session);
+    if (found == m_impl->sessions.end()) {
+      return false;
     }
+    found->second.acceptsRequest = false;
+    return found->second.requested && m_impl->dataControl.available();
   }
 
   bool ClipboardPortal::enable(const std::string& session) {

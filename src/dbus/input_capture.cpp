@@ -31,7 +31,10 @@ namespace xdpu {
   namespace {
     constexpr char kInterface[] = "org.freedesktop.impl.portal.InputCapture";
     constexpr char kSessionInterface[] = "org.freedesktop.impl.portal.Session";
-    constexpr uint32_t kCapabilities = 3;
+    // Advertised to applications. The clipboard is requested from the compositor only, through ClipboardPortal.
+    constexpr uint32_t kCapabilities =
+        UMBRIEL_INPUT_CAPTURE_SESSION_V1_CAPABILITY_KEYBOARD | UMBRIEL_INPUT_CAPTURE_SESSION_V1_CAPABILITY_POINTER;
+    constexpr uint32_t kClipboard = UMBRIEL_INPUT_CAPTURE_SESSION_V1_CAPABILITY_CLIPBOARD;
     constexpr char kRestoreVendor[] = "umbriel-input-capture";
     constexpr uint32_t kRestoreVersion = 1;
     constexpr size_t kRestoreTokenLimit = 4096;
@@ -271,7 +274,7 @@ namespace xdpu {
         session.started = status == 0;
         PortalResults results;
         if (status == 0) {
-          const bool clipboard = session.portal.clipboard.enable(session.path);
+          const bool clipboard = (capabilities & kClipboard) != 0 && session.portal.clipboard.enable(session.path);
           results.emplace("capabilities", sdbus::Variant{capabilities & kCapabilities});
           results.emplace("clipboard_enabled", sdbus::Variant{clipboard});
           if (clipboard) {
@@ -567,7 +570,7 @@ namespace xdpu {
         const PortalResults& options
     ) {
       const uint32_t requested = option<uint32_t>(options, "capabilities").value_or(0);
-      const uint32_t capabilities = requested & kCapabilities;
+      uint32_t capabilities = requested & kCapabilities;
       const auto requestedPersistMode = option<uint32_t>(options, "persist_mode");
       if (session->starting
           || session->started
@@ -578,7 +581,12 @@ namespace xdpu {
         return;
       }
       session->starting = true;
-      clipboard.endRequests(session->path);
+      // Compositors before version 3 cannot ask for the clipboard, so the session starts without it.
+      if (clipboard.endRequests(session->path)
+          && umbriel_input_capture_session_v1_get_version(session->capture)
+              >= UMBRIEL_INPUT_CAPTURE_SESSION_V1_CAPABILITY_CLIPBOARD_SINCE_VERSION) {
+        capabilities |= kClipboard;
+      }
       const uint32_t id = session->addResponse(std::move(result), OperationKind::Start, std::string(handle));
       const bool unidentifiedInstance = requestedPersistMode.value_or(0) == 1 && session->instance.empty();
       const uint32_t persistMode = unidentifiedInstance ? 0 : requestedPersistMode.value_or(0);
@@ -611,7 +619,7 @@ namespace xdpu {
           return;
         }
         portal.manager = static_cast<umbriel_input_capture_manager_v1*>(
-            wl_registry_bind(registry, name, &umbriel_input_capture_manager_v1_interface, 2)
+            wl_registry_bind(registry, name, &umbriel_input_capture_manager_v1_interface, std::min(version, 3U))
         );
         portal.managerName = name;
       }

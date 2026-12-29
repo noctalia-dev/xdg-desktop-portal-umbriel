@@ -80,15 +80,25 @@ WAYLAND_DISPLAY=$(sed -n 's/^ready display=\([^ ]*\).*/\1/p' "$COMPOSITOR_LOG" |
 UMBRIEL_SOCKET=$(sed -n 's/^ready .*socket=\([^ ]*\).*/\1/p' "$COMPOSITOR_LOG" | head -1)
 export WAYLAND_DISPLAY UMBRIEL_SOCKET
 
+# Key codes that answer the prompt: allow once, and remember.
+readonly ENTER=28 REMEMBER=19
 physical() { printf '%s\n' "$@" >&"$PHYSICAL_FD"; }
+# approve KEY CLIPBOARD: answers the capture prompt, which must name the clipboard exactly when CLIPBOARD is 1.
 approve() {
-  local previous
+  local previous prompts
   previous=$(grep -c '^status confirmation=1' "$COMPOSITOR_LOG" || true)
   for _ in $(seq 100); do
     physical status
     sleep 0.025
     if (($(grep -c '^status confirmation=1' "$COMPOSITOR_LOG" || true) > previous)); then
-      physical 'tap 28'
+      prompts=$(grep -c '^prompt ' "$COMPOSITOR_LOG" || true)
+      physical prompt-status
+      await "$COMPOSITOR_LOG" 'prompt ' "$((prompts + 1))" "the prompt contents"
+      if [[ $(grep '^prompt ' "$COMPOSITOR_LOG" | tail -1) != "prompt visible=1 clipboard=$2" ]]; then
+        echo "unexpected prompt, wanted clipboard=$2: $(grep '^prompt ' "$COMPOSITOR_LOG" | tail -1)"
+        return 1
+      fi
+      physical "tap $1"
       return 0
     fi
   done
@@ -110,6 +120,10 @@ await_paste() {
   return 1
 }
 
+# The frontend keeps restore tokens there.
+"$(dirname "$(realpath "$FRONTEND")")/xdg-permission-store" > "$RUNTIME/permission-store.log" 2>&1 &
+PIDS+=("$!")
+await_name org.freedesktop.impl.portal.PermissionStore
 "$PORTAL_BUILD/xdg-desktop-portal-umbriel" > "$RUNTIME/portal.log" 2>&1 &
 PIDS+=("$!")
 await_name org.freedesktop.impl.portal.desktop.umbriel
@@ -135,7 +149,7 @@ start_client sharing
 send request-clipboard
 await "$LOG" 'requested clipboard' 1 "RequestClipboard"
 send start
-approve
+approve "$ENTER" 1
 await "$LOG" 'started .*clipboard=1' 1 "Start with the clipboard"
 await "$LOG" "clipboard-owner-changed owner=0 mime_types=.*$TYPE" 1 "the selection from before Start"
 
@@ -189,7 +203,7 @@ send quit
 # Capture consent alone does not share the clipboard.
 start_client capture-only
 send start
-approve
+approve "$ENTER" 0
 await "$LOG" 'started .*clipboard=0' 1 "Start without the clipboard"
 copy 'not shared'
 await_paste 'not shared' "a local copy"
@@ -201,5 +215,44 @@ if grep -q '^clipboard-owner-changed' "$LOG"; then
 fi
 send quit
 
+# A grant remembered for input alone never restores the clipboard. Asking for it prompts again, and only the grant that
+# includes the clipboard restores it silently.
+readonly TOKEN=$RUNTIME/restore.token
+start_client remember-input
+send 'start 3 2'
+approve "$REMEMBER" 0
+await "$LOG" 'started .*restore=1 clipboard=0' 1 "remembering input alone"
+send "save-token $TOKEN" close quit
+await "$LOG" restore-token-saved 1 "the input grant"
+start_client restore-input
+send "load-token $TOKEN" 'start 3 2'
+await "$LOG" 'started .*restore=1 clipboard=0' 1 "restoring input alone without a prompt"
+send "save-token $TOKEN" close quit
+await "$LOG" restore-token-saved 1 "the rotated input grant"
+start_client upgrade
+send "load-token $TOKEN" request-clipboard 'start 3 2'
+approve "$REMEMBER" 1
+await "$LOG" 'started .*restore=1 clipboard=1' 1 "approving the clipboard as well"
+send "save-token $TOKEN" close quit
+await "$LOG" restore-token-saved 1 "the grant with the clipboard"
+prompts=$(grep -c '^prompt ' "$COMPOSITOR_LOG")
+start_client restore-both
+send "load-token $TOKEN" request-clipboard 'start 3 2'
+await "$LOG" 'started .*restore=1 clipboard=1' 1 "restoring the clipboard without a prompt"
+physical prompt-status
+await "$COMPOSITOR_LOG" 'prompt ' "$((prompts + 1))" "the state after restoring"
+if [[ $(grep '^prompt ' "$COMPOSITOR_LOG" | tail -1) != 'prompt visible=0 clipboard=0' ]]; then
+  echo "restoring a grant with the clipboard left a prompt open"
+  exit 1
+fi
+send close quit
+
+# Denying the prompt starts nothing.
+start_client denied
+send request-clipboard start
+approve 1 1
+await "$LOG" 'response Start status=1' 1 "denying input and clipboard"
+send quit
+
 SUCCESS=1
-echo "InputCapture sessions share the clipboard only when they asked for it"
+echo "InputCapture sessions share the clipboard only when they asked for it and the user approved it"
