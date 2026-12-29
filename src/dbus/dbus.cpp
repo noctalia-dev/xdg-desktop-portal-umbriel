@@ -1,6 +1,7 @@
 #include "dbus/dbus.h"
 
 #include "config/config.h"
+#include "dbus/clipboard.h"
 #include "dbus/global_shortcuts.h"
 #include "dbus/inhibit.h"
 #include "dbus/input_capture.h"
@@ -9,6 +10,7 @@
 #include "loop/loop.h"
 #include "pipewire/pipewire.h"
 #include "umbriel/ipc.h"
+#include "wayland/data_control.h"
 #include "wayland/wayland.h"
 
 #include <csignal>
@@ -59,6 +61,8 @@ namespace xdpu {
     std::unique_ptr<ScreenshotPortal> screenshot;
     std::unique_ptr<ScreenCastPortal> screencast;
     std::unique_ptr<InhibitPortal> inhibit;
+    std::unique_ptr<DataControl> dataControl;
+    std::unique_ptr<ClipboardPortal> clipboard;
     std::unique_ptr<InputCapturePortal> inputCapture;
     std::unique_ptr<GlobalShortcutsPortal> globalShortcuts;
     int busFd = -1;
@@ -78,7 +82,9 @@ namespace xdpu {
           std::make_unique<ScreenCastPortal>(loop, *connection, *desktopObject, this->config, wayland, pipewire);
 
       inhibit = std::make_unique<InhibitPortal>(loop, *connection, *desktopObject);
-      inputCapture = std::make_unique<InputCapturePortal>(loop, *connection, *desktopObject, wayland);
+      dataControl = std::make_unique<DataControl>(wayland);
+      clipboard = std::make_unique<ClipboardPortal>(loop, *connection, *desktopObject, *dataControl);
+      inputCapture = std::make_unique<InputCapturePortal>(loop, *connection, *desktopObject, wayland, *clipboard);
       globalShortcuts = std::make_unique<GlobalShortcutsPortal>(loop, *connection, *desktopObject, wayland);
 
       refreshPollData();
@@ -100,6 +106,8 @@ namespace xdpu {
       }
       globalShortcuts.reset();
       inputCapture.reset();
+      clipboard.reset();
+      dataControl.reset();
       inhibit.reset();
       screencast.reset();
       screenshot.reset();

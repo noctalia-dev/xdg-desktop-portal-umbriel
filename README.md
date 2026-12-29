@@ -5,6 +5,7 @@ An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend f
 ## Supported interfaces
 
 - `org.freedesktop.impl.portal.GlobalShortcuts` (version 2 when the shortcut editor is installed)
+- `org.freedesktop.impl.portal.Clipboard` (for InputCapture sessions)
 - `org.freedesktop.impl.portal.InputCapture` (version 2)
 - `org.freedesktop.impl.portal.ScreenCast`
 - `org.freedesktop.impl.portal.Screenshot`
@@ -54,15 +55,17 @@ InputCapture version 2 supports keyboard and pointer capture for input-sharing a
 | Logical output zones and exterior edge barriers | Supported, including negative coordinates and mixed output scales           |
 | Permission approval                             | Required unless a valid remembered grant is restored                        |
 | Permission persistence and restore tokens       | Supported, with explicit consent for application-lifetime or durable grants |
-| Clipboard sharing                               | Unsupported                                                                 |
+| Clipboard sharing                               | Supported through `org.freedesktop.portal.Clipboard`, see below             |
 | Touchscreen, tablet, and gesture capture        | Unsupported                                                                 |
 | RemoteDesktop input injection                   | Unsupported by this portal                                                  |
 
 Permission is enforced by Umbriel. Press Enter on a physical keyboard to allow one capture session. When the application requests persistence, physical **R** remembers approval for the lifetime shown: while the application runs, or until revoked. Another non-modifier key or a pointer click denies it. The displayed application label is a claim rather than a verified identity. Restore tokens work for any compatible application, including empty application identifiers; names alone never restore access. Press **Ctrl+Alt+Escape** on a physical keyboard to stop active capture and restore local control. Session close, application or portal failure, locking, and session deactivation also stop capture.
 
-A matching Umbriel build providing version 2 of `umbriel_input_capture_manager_v1` is required. This private bridge version is independent of the public InputCapture API version. The backend accepts control calls only from the desktop portal frontend's current D-Bus owner; applications should use `org.freedesktop.portal.InputCapture` through `xdg-desktop-portal`.
+A matching Umbriel build providing version 2 of `umbriel_input_capture_manager_v1` is required; clipboard sharing needs version 3, and sessions start without the clipboard on version 2. This private bridge version is independent of the public InputCapture API version. The backend accepts control calls only from the desktop portal frontend's current D-Bus owner; applications should use `org.freedesktop.portal.InputCapture` through `xdg-desktop-portal`.
 
-The application must request persistence and retain its portal restore token. Expired, revoked, malformed, or expanded grants require fresh physical approval. Clipboard sharing remains unsupported. Manage remembered grants with `umbriel input-capture-permissions` and `umbriel input-capture-revoke <id>` or `umbriel input-capture-revoke all`. Durable credentials remain in the compositor's private state store; permission listings do not expose them.
+The application must request persistence and retain its portal restore token. Expired, revoked, malformed, or expanded grants require fresh physical approval. Manage remembered grants with `umbriel input-capture-permissions` and `umbriel input-capture-revoke <id>` or `umbriel input-capture-revoke all`. Durable credentials remain in the compositor's private state store; permission listings do not expose them.
+
+A session that calls `RequestClipboard()` between `CreateSession2()` and `Start()` also asks the user for the clipboard. The clipboard is a separate capability of the grant: Umbriel's prompt names it, and a grant remembered for input alone asks again instead of sharing it. `Start()` reports the result as `clipboard_enabled`. The backend reads and sets the seat's regular clipboard through `ext-data-control-v1`, so the compositor must offer that global. The frontend limits `SetSelection()` and `SelectionRead()` to times when capture is active. Selection changes reach the session as `SelectionOwnerChanged`. When the session closes, a selection it still owns is dropped.
 
 ## Inhibit
 

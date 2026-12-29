@@ -103,9 +103,10 @@ Behaviour that needs a running compositor is covered by integration scripts that
 ```sh
 tests/screencast_transform.sh ../umbriel/build-debug build-debug
 tests/screencast_pipewire_restart.sh ../umbriel/build-debug build-debug
+tests/input_capture_clipboard.sh ../umbriel/build-debug build-debug
 ```
 
-Each starts an isolated headless Umbriel, a private D-Bus session and PipeWire daemon, and the portal, with a scripted chooser in place of the share picker. The InputCapture and GlobalShortcuts checks live in the Umbriel repository; see [InputCapture verification](README.md#inputcapture-verification) and [GlobalShortcuts verification](README.md#globalshortcuts-verification).
+Each starts an isolated headless Umbriel, a private D-Bus session and PipeWire daemon, and the portal, with a scripted chooser in place of the share picker. The clipboard check needs no PipeWire or chooser; it needs an Umbriel build with version 3 of `umbriel_input_capture_v1`, runs the installed `xdg-desktop-portal` frontend (or the one given as third argument) with the `xdg-permission-store` beside it, and uses `wl-clipboard`. The other InputCapture and GlobalShortcuts checks live in the Umbriel repository; see [InputCapture verification](README.md#inputcapture-verification) and [GlobalShortcuts verification](README.md#globalshortcuts-verification).
 
 ## Share chooser protocol
 

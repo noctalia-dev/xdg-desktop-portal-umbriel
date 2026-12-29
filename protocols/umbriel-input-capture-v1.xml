@@ -10,7 +10,7 @@
     requires compositor-owned user approval; application labels are untrusted.
     Clients must not assume that an enabled session is actively capturing.
   </description>
-  <interface name="umbriel_input_capture_manager_v1" version="2">
+  <interface name="umbriel_input_capture_manager_v1" version="3">
     <request name="destroy" type="destructor"/>
     <request name="create_session">
       <arg name="session" type="new_id" interface="umbriel_input_capture_session_v1"/>
@@ -24,15 +24,32 @@
       <arg name="application_instance" type="string"/>
     </request>
   </interface>
-  <interface name="umbriel_input_capture_session_v1" version="2">
+  <interface name="umbriel_input_capture_session_v1" version="3">
     <description summary="one permission-scoped input capture session">
       Request identifiers correlate replies. Status values are zero for success,
       one for user cancellation, and two for failure. A session may start once.
       Destroying the object stops capture and closes the EIS connection.
       Explicit disable and release do not emit disabled or deactivated events.
     </description>
+    <enum name="capability" bitfield="true">
+      <description summary="what a session may access">
+        The values follow the InputCapture portal. The portal uses 4 for
+        touchscreens, which are not supported. Clipboard is not an input
+        capability; it lets the portal share the clipboard with the session.
+      </description>
+      <entry name="keyboard" value="1"/>
+      <entry name="pointer" value="2"/>
+      <entry name="clipboard" value="8" since="3"/>
+    </enum>
     <request name="destroy" type="destructor"/>
     <request name="start">
+      <description summary="request approval for a set of capabilities">
+        At least one input capability is required. Unsupported capabilities
+        are ignored; the started event reports the approved ones. The approval
+        prompt names the clipboard when it is requested. A remembered grant
+        only restores the capabilities that were approved with it, so asking
+        for the clipboard with an older grant requires physical approval.
+      </description>
       <arg name="request_id" type="uint"/>
       <arg name="application" type="string"/>
       <arg name="capabilities" type="uint"/>
