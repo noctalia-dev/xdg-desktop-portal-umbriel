@@ -67,6 +67,7 @@ stdenv.mkDerivation {
     nlohmann_json
     libglvnd
     libxkbcommon
+    libei
     freetype
     fontconfig
     pango
@@ -77,7 +78,6 @@ stdenv.mkDerivation {
 
   mesonBuildType = "release";
   doCheck = true;
-  checkInputs = [ libei ];
   nativeCheckInputs = [ dbus ];
 
   meta = with lib; {

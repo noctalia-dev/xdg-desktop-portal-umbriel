@@ -5,6 +5,7 @@
 #include "dbus/global_shortcuts.h"
 #include "dbus/inhibit.h"
 #include "dbus/input_capture.h"
+#include "dbus/remote_desktop.h"
 #include "dbus/screencast.h"
 #include "dbus/screenshot.h"
 #include "loop/loop.h"
@@ -64,6 +65,7 @@ namespace xdpu {
     std::unique_ptr<DataControl> dataControl;
     std::unique_ptr<ClipboardPortal> clipboard;
     std::unique_ptr<InputCapturePortal> inputCapture;
+    std::unique_ptr<RemoteDesktopPortal> remoteDesktop;
     std::unique_ptr<GlobalShortcutsPortal> globalShortcuts;
     int busFd = -1;
     int busFdWatch = 0;
@@ -85,6 +87,7 @@ namespace xdpu {
       dataControl = std::make_unique<DataControl>(wayland);
       clipboard = std::make_unique<ClipboardPortal>(loop, *connection, *desktopObject, *dataControl);
       inputCapture = std::make_unique<InputCapturePortal>(loop, *connection, *desktopObject, wayland, *clipboard);
+      remoteDesktop = std::make_unique<RemoteDesktopPortal>(loop, *connection, *desktopObject, wayland, *clipboard);
       globalShortcuts = std::make_unique<GlobalShortcutsPortal>(loop, *connection, *desktopObject, wayland);
 
       refreshPollData();
@@ -105,6 +108,7 @@ namespace xdpu {
         eventFdWatch = 0;
       }
       globalShortcuts.reset();
+      remoteDesktop.reset();
       inputCapture.reset();
       clipboard.reset();
       dataControl.reset();
