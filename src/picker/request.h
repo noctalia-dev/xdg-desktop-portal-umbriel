@@ -25,6 +25,7 @@ namespace xdpu::picker {
 
   // The chooser request the portal writes to stdin; see "Share chooser protocol" in CONTRIBUTING.md.
   struct ShareRequest {
+    bool screenshot = false;
     bool multiple = false;
     bool showMonitors = false;
     bool showWindows = false;

@@ -118,7 +118,8 @@ default_monitor = 42
     };
 
     const auto jsonText = xdpu::buildChooserRequestJson(
-        outputs, toplevels, std::optional<std::string>{"HDMI-A-1"}, {"DP-2", "DP-1"}, 3U, false
+        outputs, toplevels, std::optional<std::string>{"HDMI-A-1"}, {"DP-2", "DP-1"}, 3U, false,
+        xdpu::ChooserPurpose::ScreenCast, false
     );
     const auto parsed = nlohmann::json::parse(jsonText);
     require(parsed["outputs"].size() == 2, "expected two outputs in chooser JSON");
@@ -129,14 +130,17 @@ default_monitor = 42
     require(!parsed["outputs"][1]["default"].get<bool>(), "HDMI-A-1 should not be marked default");
 
     const auto firstMatchWins = xdpu::buildChooserRequestJson(
-        outputs, toplevels, std::optional<std::string>{"HDMI-A-1"}, {"HDMI-A-1", "DP-1"}, 1U, false
+        outputs, toplevels, std::optional<std::string>{"HDMI-A-1"}, {"HDMI-A-1", "DP-1"}, 1U, false,
+        xdpu::ChooserPurpose::ScreenCast, false
     );
     const auto parsedFirstWins = nlohmann::json::parse(firstMatchWins);
     require(!parsedFirstWins["outputs"][0]["default"].get<bool>(), "second match must not be marked default");
     require(parsedFirstWins["outputs"][1]["default"].get<bool>(), "first connected match must be marked default");
 
-    const auto noDefaultJson =
-        xdpu::buildChooserRequestJson(outputs, toplevels, std::optional<std::string>{"HDMI-A-1"}, {"DP-9"}, 1U, false);
+    const auto noDefaultJson = xdpu::buildChooserRequestJson(
+        outputs, toplevels, std::optional<std::string>{"HDMI-A-1"}, {"DP-9"}, 1U, false,
+        xdpu::ChooserPurpose::ScreenCast, false
+    );
     const auto parsedNoDefault = nlohmann::json::parse(noDefaultJson);
     require(!parsedNoDefault["outputs"][0]["default"].get<bool>(), "DP-1 should not be marked default when unmatched");
     require(

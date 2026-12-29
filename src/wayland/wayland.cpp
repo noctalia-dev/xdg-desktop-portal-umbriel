@@ -354,6 +354,8 @@ namespace xdpu {
     }
     if (source != nullptr) {
       ext_image_capture_source_v1_destroy(source);
+      // D-Bus can close a share with no further Wayland events to flush it (screencast_pipewire_restart.sh).
+      impl.owner.flush();
     }
   }
 
@@ -1216,9 +1218,12 @@ namespace xdpu {
   std::string buildChooserRequestJson(
       const std::vector<OutputInfo>& outputs, const std::vector<ToplevelInfo>& toplevels,
       const std::optional<std::string>& focusedOutput, const std::vector<std::string>& defaultMonitors,
-      uint32_t sourceTypes, bool multiple, bool regionSupported
+      uint32_t sourceTypes, bool multiple, ChooserPurpose purpose, bool regionSupported
   ) {
     nlohmann::json request;
+    if (purpose == ChooserPurpose::Screenshot) {
+      request["screenshot"] = true;
+    }
     request["multiple"] = multiple;
     request["types"] = nlohmann::json::array();
     request["outputs"] = nlohmann::json::array();
@@ -1264,10 +1269,10 @@ namespace xdpu {
   }
 
   std::string WaylandContext::buildChooserJson(
-      uint32_t sourceTypes, bool multiple, const std::vector<std::string>& defaultMonitors
+      uint32_t sourceTypes, bool multiple, ChooserPurpose purpose, const std::vector<std::string>& defaultMonitors
   ) const {
     return buildChooserRequestJson(
-        m_impl->outputs, m_impl->toplevels, m_impl->focusedOutput, defaultMonitors, sourceTypes, multiple,
+        m_impl->outputs, m_impl->toplevels, m_impl->focusedOutput, defaultMonitors, sourceTypes, multiple, purpose,
         m_impl->regionSourceManager != nullptr
     );
   }

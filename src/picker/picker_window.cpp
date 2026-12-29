@@ -423,7 +423,7 @@ namespace xdpu::picker {
              .height = 560,
              .minWidth = 360,
              .minHeight = 320,
-             .title = "Share a screen or window",
+             .title = m_request.screenshot ? "Take a screenshot" : "Share a screen or window",
              .appId = "dev.noctalia.UmbrielSharePicker"}
         )) {
       throw std::runtime_error("cannot create the picker window");
@@ -482,17 +482,23 @@ namespace xdpu::picker {
     root->addChild(
         ui::row(
             {.align = FlexAlign::Center, .gap = Style::spaceLg, .paddingV = 20.0F, .paddingH = kPagePaddingH},
-            ui::glyph({.glyph = "cast", .glyphSize = 32.0F, .color = colorSpecFromRole(ColorRole::Primary)}),
+            ui::glyph(
+                {.glyph = m_request.screenshot ? "screenshot" : "cast",
+                 .glyphSize = 32.0F,
+                 .color = colorSpecFromRole(ColorRole::Primary)}
+            ),
             ui::column(
                 {.align = FlexAlign::Stretch, .gap = 6.0F, .flexGrow = 1.0F},
                 ui::label({
-                    .text = "Choose what to share",
+                    .text = m_request.screenshot ? "Choose what to capture" : "Choose what to share",
                     .fontSize = Style::fontSizeHeader,
                     .fontWeight = FontWeight::Bold,
                     .configure = plain,
                 }),
                 ui::label({
-                    .text = m_request.multiple ? "Select one or more sources to share." : "Select a source to share.",
+                    .text = m_request.screenshot
+                        ? "Select a source for the screenshot."
+                        : (m_request.multiple ? "Select one or more sources to share." : "Select a source to share."),
                     .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
                     .configure = plain,
                 })
@@ -511,7 +517,11 @@ namespace xdpu::picker {
           tabs.push_back({.label = "Windows", .glyph = "app-window", .tooltip = {}});
           break;
         case Kind::Region:
-          tabs.push_back({.label = "Region", .glyph = "marquee-2", .tooltip = "Share part of a screen"});
+          tabs.push_back(
+              {.label = "Region",
+               .glyph = "marquee-2",
+               .tooltip = m_request.screenshot ? "Capture part of a screen" : "Share part of a screen"}
+          );
           break;
         }
       }
@@ -549,7 +559,7 @@ namespace xdpu::picker {
     auto footer =
         ui::row({.align = FlexAlign::Center, .gap = Style::spaceLg, .paddingV = 16.0F, .paddingH = kPagePaddingH});
     // Several sources stay fixed: one target action cannot say which stream to replace.
-    if (!m_request.multiple) {
+    if (!m_request.screenshot && !m_request.multiple) {
       footer->addChild(
           ui::row(
               {.align = FlexAlign::Center, .gap = Style::spaceSm},
@@ -574,8 +584,8 @@ namespace xdpu::picker {
             }),
             ui::button({
                 .out = &m_share,
-                .text = "Share",
-                .glyph = "screen-share",
+                .text = m_request.screenshot ? "Capture" : "Share",
+                .glyph = m_request.screenshot ? "screenshot" : "screen-share",
                 .enabled = anySelected(),
                 .variant = ButtonVariant::Primary,
                 .onClick = [this] { share(); },
@@ -607,7 +617,8 @@ namespace xdpu::picker {
               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
           }),
           ui::label({
-              .text = "Drag a rectangle on any screen to share only that part.",
+              .text = m_request.screenshot ? "Drag a rectangle on any screen to capture only that part."
+                                           : "Drag a rectangle on any screen to share only that part.",
               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
               .configure = plain,
           }),
@@ -1028,7 +1039,7 @@ namespace xdpu::picker {
     append(Kind::Window);
     append(Kind::Region);
     json response{{"selections", std::move(selections)}};
-    if (!m_request.multiple) {
+    if (!m_request.screenshot && !m_request.multiple) {
       response["dynamic"] = m_dynamic && !regionSelected();
     }
     respond(response.dump());

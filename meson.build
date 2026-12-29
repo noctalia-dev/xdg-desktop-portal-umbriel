@@ -132,6 +132,14 @@ if get_option('tests')
   )
   test('capture-transform', capture_transform_test)
 
+  output_selection_test = executable(
+    'output-selection-test',
+    'tests/output_selection.cpp',
+    include_directories: include_directories('src'),
+    dependencies: nlohmann_json_dep,
+  )
+  test('output-selection', output_selection_test)
+
   global_shortcuts_server_h = custom_target(
     'global-shortcuts-server-protocol.h',
     input: protocols['umbriel-global-shortcuts-v1'],

@@ -1,6 +1,7 @@
 #include "dbus/screenshot.h"
 
 #include "config/config.h"
+#include "dbus/output_selection.h"
 #include "dbus/request.h"
 #include "loop/loop.h"
 #include "wayland/wayland.h"
@@ -63,27 +64,14 @@ namespace xdpu {
       }
     }
 
-    std::optional<std::string> selectedMonitorFromChooser(std::string_view output) {
+    std::optional<OutputSelection> selectedOutputFromChooser(const WaylandContext& wayland, std::string_view output) {
       const std::string line = firstLine(output);
       if (line.empty()) {
         return std::nullopt;
       }
 
       try {
-        const auto json = nlohmann::json::parse(line);
-        const auto selections = json.value("selections", nlohmann::json::array());
-        if (!selections.is_array() || selections.empty()) {
-          return std::nullopt;
-        }
-        const auto& selection = selections.front();
-        if (!selection.is_object() || selection.value("kind", "") != "monitor") {
-          return std::nullopt;
-        }
-        std::string name = selection.value("output", "");
-        if (name.empty()) {
-          return std::nullopt;
-        }
-        return name;
+        return parseScreenshotSelection(nlohmann::json::parse(line), wayland.outputs());
       } catch (const std::exception& error) {
         std::println(stderr, "screenshot: chooser returned invalid JSON: {}", error.what());
         return std::nullopt;
@@ -438,24 +426,25 @@ namespace xdpu {
       // All protocol callbacks capture weak_ptr<Operation> to avoid cycles.
       template <typename Callback>
       void startCapture(
-          const std::string& outputName, CaptureCursorMode cursorMode, uint32_t failureResponse, Callback onComplete
+          const std::string& outputName, const std::optional<CaptureRegion>& region, CaptureCursorMode cursorMode,
+          uint32_t failureResponse, Callback onComplete
       ) {
         capture = std::make_shared<CaptureState>(portal.wayland);
 
         std::weak_ptr<Operation> weakSelf = shared_from_this();
 
-        capture->session = portal.wayland.createOutputCapture(
-            outputName, cursorMode,
-            [weakSelf, failureResponse,
-             onComplete = std::move(onComplete)](const CaptureConstraints& constraints) mutable {
-              auto self = weakSelf.lock();
-              if (!self || self->done || !self->capture) {
-                return;
-              }
-              self->capture->constraints = constraints;
-              self->onCaptureConstraints(*self->capture, failureResponse, std::move(onComplete));
-            }
-        );
+        auto onConstraints = [weakSelf, failureResponse,
+                              onComplete = std::move(onComplete)](const CaptureConstraints& constraints) mutable {
+          auto self = weakSelf.lock();
+          if (!self || self->done || !self->capture) {
+            return;
+          }
+          self->capture->constraints = constraints;
+          self->onCaptureConstraints(*self->capture, failureResponse, std::move(onComplete));
+        };
+        capture->session = region
+            ? portal.wayland.createOutputRegionCapture(outputName, *region, cursorMode, std::move(onConstraints))
+            : portal.wayland.createOutputCapture(outputName, cursorMode, std::move(onConstraints));
 
         if (!capture->session) {
           std::println(stderr, "screenshot: unable to create capture session for output '{}'", outputName);
@@ -557,12 +546,14 @@ namespace xdpu {
       }
 
       // Convenience: capture + save PNG + finish with URI.
-      void captureOutput(const std::string& outputName, uint32_t failureResponse) {
+      void captureOutput(
+          const std::string& outputName, const std::optional<CaptureRegion>& region, uint32_t failureResponse
+      ) {
         if (done) {
           return;
         }
         startCapture(
-            outputName, CaptureCursorMode::Embedded, failureResponse,
+            outputName, region, CaptureCursorMode::Embedded, failureResponse,
             [failureResponse](const std::shared_ptr<Operation>& self, WaylandContext::ScreenshotResult shot) {
               const auto path = savePng(shot);
               if (!path) {
@@ -624,7 +615,7 @@ namespace xdpu {
         }
 
         auto self = std::static_pointer_cast<ScreenshotOperation>(shared_from_this());
-        std::string input = portal.wayland.buildChooserJson(1, false);
+        std::string input = portal.wayland.buildChooserJson(1, false, ChooserPurpose::Screenshot);
         input.push_back('\n');
         process = AsyncProcess::start(
             portal.loop, portal.config.screencast.chooserCmd, std::move(input), [self](const ProcessResult& child) {
@@ -643,12 +634,26 @@ namespace xdpu {
                 self->finish(1, {});
                 return;
               }
-              const auto outputName = selectedMonitorFromChooser(child.output);
-              if (!outputName) {
+              const auto target = selectedOutputFromChooser(self->portal.wayland, child.output);
+              if (!target) {
                 self->finish(1, {});
                 return;
               }
-              self->captureOutput(*outputName, 2);
+              // Umbriel keeps a snapshot of the closing picker for its 250 ms window animation.
+              // Leave time for the next frame and keep the request cancellable while we wait.
+              constexpr int kPickerDismissMs = 300;
+              self->timeoutId = self->portal.loop.addTimer(
+                  kPickerDismissMs,
+                  [weak = self->weak_from_this(), name = target->output.name, region = target->region] {
+                    if (auto op = weak.lock(); op && !op->done) {
+                      op->timeoutId = 0;
+                      op->captureOutput(name, region, 2);
+                    }
+                  }
+              );
+              if (self->timeoutId == 0) {
+                self->finish(2, {});
+              }
             }
         );
       }
@@ -662,7 +667,7 @@ namespace xdpu {
           finish(2, {});
           return;
         }
-        captureOutput(name, 2);
+        captureOutput(name, std::nullopt, 2);
       }
     };
 
@@ -731,7 +736,7 @@ namespace xdpu {
         // The pointer rests on the picked pixel, so an embedded cursor would be
         // sampled instead of the content beneath it.
         startCapture(
-            outputs[frames.size()].name, CaptureCursorMode::Hidden, 1,
+            outputs[frames.size()].name, std::nullopt, CaptureCursorMode::Hidden, 1,
             [self](const std::shared_ptr<Operation>& /*base*/, WaylandContext::ScreenshotResult shot) {
               self->cancelTimeout();
               self->frames.push_back({self->outputs[self->frames.size()], std::move(shot)});
