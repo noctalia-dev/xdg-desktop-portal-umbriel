@@ -5,6 +5,7 @@ An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend f
 ## Supported interfaces
 
 - `org.freedesktop.impl.portal.GlobalShortcuts` (version 2 when the shortcut editor is installed)
+- `org.freedesktop.impl.portal.Clipboard` (for InputCapture sessions)
 - `org.freedesktop.impl.portal.InputCapture` (version 2)
 - `org.freedesktop.impl.portal.ScreenCast`
 - `org.freedesktop.impl.portal.Screenshot`
