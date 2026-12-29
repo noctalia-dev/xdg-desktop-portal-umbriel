@@ -8,6 +8,7 @@ An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend f
 - `org.freedesktop.impl.portal.InputCapture` (version 2)
 - `org.freedesktop.impl.portal.ScreenCast`
 - `org.freedesktop.impl.portal.Screenshot`
+- `org.freedesktop.impl.portal.Inhibit`
 
 ## Global shortcuts
 
@@ -62,6 +63,25 @@ Permission is enforced by Umbriel. Press Enter on a physical keyboard to allow o
 A matching Umbriel build providing version 2 of `umbriel_input_capture_manager_v1` is required. This private bridge version is independent of the public InputCapture API version. The backend accepts control calls only from the desktop portal frontend's current D-Bus owner; applications should use `org.freedesktop.portal.InputCapture` through `xdg-desktop-portal`.
 
 The application must request persistence and retain its portal restore token. Expired, revoked, malformed, or expanded grants require fresh physical approval. Clipboard sharing remains unsupported. Manage remembered grants with `umbriel input-capture-permissions` and `umbriel input-capture-revoke <id>` or `umbriel input-capture-revoke all`. Durable credentials remain in the compositor's private state store; permission listings do not expose them.
+
+## Inhibit
+
+The Inhibit backend supports best-effort inhibition of suspend and idle behavior. Applications use [org.freedesktop.portal.Inhibit](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html) through `xdg-desktop-portal`.
+
+| Inhibition     | Support     | Implementation                                                |
+| -------------- | ----------- | --------------------------------------------------------------|
+| Suspend        | Supported   | Uses a `sleep` inhibitor lock through `org.freedesktop.login1`|
+| Idle           | Supported   | Uses a logind `idle` lock and `org.freedesktop.ScreenSaver.Inhibit` (falls back to screensaver-only if logind fails) |
+| Logout         | Unsupported | Ignored when combined with a supported inhibition             |
+| User switching | Unsupported | Ignored when combined with a supported inhibition             |
+
+Requests containing at least one supported inhibition are handled on a best-effort basis. Unsupported Logout and User Switch flags are ignored when a supported flag is also requested. Requests containing no supported flags are rejected rather than succeeding without providing any inhibition.
+
+Inhibitor resources are held for the lifetime of their associated portal request and released when the request is closed. When both Suspend and Idle are requested, the backend acquires a single `sleep:idle` lock from `org.freedesktop.login1` and asynchronously calls `org.freedesktop.ScreenSaver.Inhibit`. If `logind` fails for a request that includes Idle, it falls back synchronously to the screensaver service; if the screensaver service fails when `logind` succeeded, the `logind` lock remains active. If the screensaver service restarts, active idle inhibitions are automatically re-inhibited on the new owner without affecting `logind` locks.
+
+The backend also supports `CreateMonitor` for monitoring screensaver state. Monitor sessions receive `StateChanged` signals with `session-state` set to running and, when available, `screensaver-active`. If `GetActive` fails, the last `ActiveChanged` value is used. Cached screensaver state is cleared if the screensaver service restarts. Subsequent screensaver state changes are forwarded to active monitor sessions.
+
+Logout inhibition, user-switch inhibition, and logout-related session transitions are not implemented.
 
 ## Building
 

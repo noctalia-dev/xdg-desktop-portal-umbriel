@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "dbus/global_shortcuts.h"
+#include "dbus/inhibit.h"
 #include "dbus/input_capture.h"
 #include "dbus/screencast.h"
 #include "dbus/screenshot.h"
@@ -57,6 +58,7 @@ namespace xdpu {
     std::unique_ptr<sdbus::IObject> desktopObject;
     std::unique_ptr<ScreenshotPortal> screenshot;
     std::unique_ptr<ScreenCastPortal> screencast;
+    std::unique_ptr<InhibitPortal> inhibit;
     std::unique_ptr<InputCapturePortal> inputCapture;
     std::unique_ptr<GlobalShortcutsPortal> globalShortcuts;
     int busFd = -1;
@@ -75,6 +77,7 @@ namespace xdpu {
       screencast =
           std::make_unique<ScreenCastPortal>(loop, *connection, *desktopObject, this->config, wayland, pipewire);
 
+      inhibit = std::make_unique<InhibitPortal>(loop, *connection, *desktopObject);
       inputCapture = std::make_unique<InputCapturePortal>(loop, *connection, *desktopObject, wayland);
       globalShortcuts = std::make_unique<GlobalShortcutsPortal>(loop, *connection, *desktopObject, wayland);
 
@@ -97,6 +100,7 @@ namespace xdpu {
       }
       globalShortcuts.reset();
       inputCapture.reset();
+      inhibit.reset();
       screencast.reset();
       screenshot.reset();
       desktopObject.reset();
