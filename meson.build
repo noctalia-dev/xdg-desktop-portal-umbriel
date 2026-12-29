@@ -152,7 +152,8 @@ if get_option('tests')
     include_directories: include_directories('src'),
     dependencies: [sdbus_dep],
   )
-  test('inhibit-portal', find_program('dbus-run-session'), args: ['--', inhibit_portal_test])
+  dbus_session_config = meson.project_source_root() / 'tests/dbus-session.conf'
+  test('inhibit-portal', find_program('dbus-run-session'), args: ['--config-file=' + dbus_session_config, '--', inhibit_portal_test])
 
   global_shortcuts_server_h = custom_target(
     'global-shortcuts-server-protocol.h',
@@ -198,7 +199,6 @@ if get_option('tests')
     dependencies: [sdbus_dep, wayland_client_dep, dependency('wayland-server'), libdrm_dep, nlohmann_json_dep, cairo_dep],
     link_args: ['-Wl,--wrap=renameat'],
   )
-  dbus_session_config = meson.project_source_root() / 'tests/dbus-session.conf'
   test('global-shortcuts-portal', find_program('dbus-run-session'), args: ['--config-file=' + dbus_session_config, '--', global_shortcuts_portal_test], env: ['UMBRIEL_SHORTCUTS_EDITOR='])
 
   daemon_shutdown_test = executable(
