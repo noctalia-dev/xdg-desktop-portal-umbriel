@@ -94,6 +94,7 @@ daemon_sources = files(
   'src/dbus/dbus.cpp',
   'src/dbus/clipboard.cpp',
   'src/dbus/input_capture.cpp',
+  'src/dbus/inhibit.cpp',
   'src/dbus/global_shortcuts.cpp',
   'src/dbus/global_shortcuts_credentials.cpp',
   'src/dbus/screenshot.cpp',
@@ -143,6 +144,20 @@ if get_option('tests')
   )
   test('output-selection', output_selection_test)
 
+  inhibit_portal_test = executable(
+    'inhibit-portal-test',
+    files(
+      'tests/inhibit_portal.cpp',
+      'src/dbus/inhibit.cpp',
+      'src/dbus/request.cpp',
+      'src/loop/loop.cpp',
+    ),
+    include_directories: include_directories('src'),
+    dependencies: [sdbus_dep],
+  )
+  dbus_session_config = meson.project_source_root() / 'tests/dbus-session.conf'
+  test('inhibit-portal', find_program('dbus-run-session'), args: ['--config-file=' + dbus_session_config, '--', inhibit_portal_test])
+
   global_shortcuts_server_h = custom_target(
     'global-shortcuts-server-protocol.h',
     input: protocols['umbriel-global-shortcuts-v1'],
@@ -187,7 +202,6 @@ if get_option('tests')
     dependencies: [sdbus_dep, wayland_client_dep, dependency('wayland-server'), libdrm_dep, nlohmann_json_dep, cairo_dep],
     link_args: ['-Wl,--wrap=renameat'],
   )
-  dbus_session_config = meson.project_source_root() / 'tests/dbus-session.conf'
   test('global-shortcuts-portal', find_program('dbus-run-session'), args: ['--config-file=' + dbus_session_config, '--', global_shortcuts_portal_test], env: ['UMBRIEL_SHORTCUTS_EDITOR='])
 
   daemon_shutdown_test = executable(
@@ -239,6 +253,24 @@ if get_option('tests')
   )
   test('pipewire-buffer-params', buffer_params_test)
 
+  screencast_default_monitor_test = executable(
+    'screencast-default-monitor-test',
+    files(
+      'tests/screencast_default_monitor.cpp',
+      'src/config/config.cpp',
+      'src/loop/loop.cpp',
+      'src/wayland/wayland.cpp',
+    ) + protocol_sources + [defaults_h],
+    include_directories: [include_directories('src'), include_directories('.')],
+    dependencies: [
+      wayland_client_dep,
+      libdrm_dep,
+      tomlplusplus_dep,
+      nlohmann_json_dep,
+    ],
+  )
+  test('screencast-default-monitor', screencast_default_monitor_test)
+
   if get_option('picker')
     picker_theme_test = executable(
       'picker-theme-test',
@@ -247,6 +279,14 @@ if get_option('tests')
       dependencies: [noctalia_ui_dep, nlohmann_json_dep],
     )
     test('picker-theme', picker_theme_test)
+
+    picker_request_test = executable(
+      'picker-request-test',
+      files('tests/picker_request.cpp', 'src/picker/request.cpp'),
+      include_directories: include_directories('src'),
+      dependencies: [nlohmann_json_dep],
+    )
+    test('picker-request', picker_request_test)
   endif
 endif
 

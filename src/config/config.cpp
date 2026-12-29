@@ -65,6 +65,22 @@ namespace xdpu {
       }
     }
 
+    void readStringList(
+        const toml::table& table, std::string_view tableName, std::string_view key, std::vector<std::string>& target
+    ) {
+      const auto node = table[tableName][key];
+      if (const auto* array = node.as_array()) {
+        target.reserve(array->size());
+        for (const toml::node& element : *array) {
+          if (const auto value = element.value<std::string_view>(); value && !value->empty()) {
+            target.emplace_back(*value);
+          }
+        }
+      } else if (const auto value = node.value<std::string_view>(); value && !value->empty()) {
+        target.emplace_back(*value);
+      }
+    }
+
     void readInt(const toml::table& table, std::string_view tableName, std::string_view key, int& target) {
       if (const auto value = table[tableName][key].value<int64_t>()) {
         if (*value >= std::numeric_limits<int>::min() && *value <= std::numeric_limits<int>::max()) {
@@ -89,6 +105,7 @@ namespace xdpu {
 
       readString(table, "screencast", "chooser_cmd", config.screencast.chooserCmd);
       readInt(table, "screencast", "max_fps", config.screencast.maxFps);
+      readStringList(table, "screencast", "default_monitor", config.screencast.defaultMonitors);
 
       readString(table, "screenshot", "cmd", config.screenshot.cmd);
       readString(table, "screenshot", "color_pick_cmd", config.screenshot.colorPickCmd);
@@ -277,7 +294,7 @@ namespace xdpu {
           return;
         }
         if ((event.mask & (IN_DELETE_SELF | IN_MOVE_SELF)) != 0) {
-          // Directory removed — need to fall back to ancestor watch.
+          // The directory disappeared; watch its ancestor instead.
           dirWatch = -1;
           rewatchAll = true;
           changed = true;
@@ -295,7 +312,7 @@ namespace xdpu {
         return;
       }
 
-      // Event on the ancestor directory — config dir may have been created.
+      // An ancestor event may signal that the config directory appeared.
       if (event.wd == ancestorWatch) {
         if ((event.mask & IN_IGNORED) != 0) {
           ancestorWatch = -1;
@@ -310,7 +327,7 @@ namespace xdpu {
           return;
         }
         if (eventNameMatches(event, configDirName) && (event.mask & (IN_CREATE | IN_MOVED_TO)) != 0) {
-          // Config directory appeared — try the full watch chain.
+          // The config directory appeared; try the full watch chain.
           rewatchAll = true;
           changed = true;
         }

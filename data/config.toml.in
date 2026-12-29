@@ -1,6 +1,7 @@
 [screencast]
 chooser_cmd = "@libexecdir@/umbriel-share-picker"
 max_fps = 0
+default_monitor = ""
 
 [screenshot]
 cmd = ""

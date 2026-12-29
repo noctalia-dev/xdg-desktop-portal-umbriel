@@ -8,6 +8,7 @@ An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend f
 - `org.freedesktop.impl.portal.InputCapture` (version 2)
 - `org.freedesktop.impl.portal.ScreenCast`
 - `org.freedesktop.impl.portal.Screenshot`
+- `org.freedesktop.impl.portal.Inhibit`
 
 ## Global shortcuts
 
@@ -65,6 +66,25 @@ The application must request persistence and retain its portal restore token. Ex
 
 A session that calls `RequestClipboard()` between `CreateSession2()` and `Start()` also asks the user for the clipboard. The clipboard is a separate capability of the grant: Umbriel's prompt names it, and a grant remembered for input alone asks again instead of sharing it. `Start()` reports the result as `clipboard_enabled`. The backend reads and sets the seat's regular clipboard through `ext-data-control-v1`, so the compositor must offer that global. The frontend limits `SetSelection()` and `SelectionRead()` to times when capture is active. Selection changes reach the session as `SelectionOwnerChanged`. When the session closes, a selection it still owns is dropped.
 
+## Inhibit
+
+The Inhibit backend supports best-effort inhibition of suspend and idle behavior. Applications use [org.freedesktop.portal.Inhibit](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html) through `xdg-desktop-portal`.
+
+| Inhibition     | Support     | Implementation                                                |
+| -------------- | ----------- | --------------------------------------------------------------|
+| Suspend        | Supported   | Uses a `sleep` inhibitor lock through `org.freedesktop.login1`|
+| Idle           | Supported   | Uses a logind `idle` lock and `org.freedesktop.ScreenSaver.Inhibit` (falls back to screensaver-only if logind fails) |
+| Logout         | Unsupported | Ignored when combined with a supported inhibition             |
+| User switching | Unsupported | Ignored when combined with a supported inhibition             |
+
+Requests containing at least one supported inhibition are handled on a best-effort basis. Unsupported Logout and User Switch flags are ignored when a supported flag is also requested. Requests containing no supported flags are rejected rather than succeeding without providing any inhibition.
+
+Inhibitor resources are held for the lifetime of their associated portal request and released when the request is closed. When both Suspend and Idle are requested, the backend acquires a single `sleep:idle` lock from `org.freedesktop.login1` and asynchronously calls `org.freedesktop.ScreenSaver.Inhibit`. If `logind` fails for a request that includes Idle, it falls back synchronously to the screensaver service; if the screensaver service fails when `logind` succeeded, the `logind` lock remains active. If the screensaver service restarts, active idle inhibitions are automatically re-inhibited on the new owner without affecting `logind` locks.
+
+The backend also supports `CreateMonitor` for monitoring screensaver state. Monitor sessions receive `StateChanged` signals with `session-state` set to running and, when available, `screensaver-active`. If `GetActive` fails, the last `ActiveChanged` value is used. Cached screensaver state is cleared if the screensaver service restarts. Subsequent screensaver state changes are forwarded to active monitor sessions.
+
+Logout inhibition, user-switch inhibition, and logout-related session transitions are not implemented.
+
 ## Building
 
 Requires Meson >= 1.3 and a C++23 compiler.
@@ -119,7 +139,7 @@ A dev shell is also available via `nix develop`.
 
 ## Share picker
 
-The picker shows screen and window thumbnails in a responsive grid. Click a card and choose **Share**; requests that allow multiple sources support clicking cards to select or deselect them, including across tabs. Single-source requests open with Umbriel's focused screen selected (or the only screen, when focus is unknown), so Enter shares it. Space toggles a focused card in multiple-selection mode, Enter shares, and Escape cancels.
+The picker shows screen and window thumbnails in a responsive grid. Click a card and choose **Share**. For single-source screencasts that allow monitors, the picker preselects the configured `screencast.default_monitor` if available, otherwise Umbriel's focused screen (or the only screen if focus is unknown). Interactive screenshots ignore `default_monitor` and start from the focused screen. Requests that allow multiple sources start with nothing selected. Click cards across tabs or press Space on a focused card to toggle selection. Enter shares the selection and Escape cancels.
 
 The picker draws with [noctalia-ui](https://github.com/noctalia-dev/noctalia), Noctalia's native Wayland and OpenGL ES toolkit, copied into `lib/`. It asks Umbriel for server-side decorations, so Umbriel owns the title bar, border, and corner clipping. Colors and corner radius follow Umbriel's live `[colors]` and `appearance.corner_radius` over its IPC socket; without the socket the picker uses Noctalia's default dark palette. The glyph font is installed to `share/xdg-desktop-portal-umbriel/assets`; `UMBRIEL_PICKER_ASSETS_DIR` overrides the location, for example `lib/assets` when running from the build tree.
 
@@ -133,11 +153,23 @@ The config file lives at `$XDG_CONFIG_HOME/xdg-desktop-portal-umbriel/config.tom
 [screencast]
 chooser_cmd = "/usr/local/libexec/umbriel-share-picker"
 max_fps = 0
+default_monitor = ""
 
 [screenshot]
 cmd = ""
 color_pick_cmd = ""
 ```
+
+`default_monitor` takes a Wayland output name (such as `"DP-1"`) or a priority list (such as `["DP-2", "DP-4"]`). The first connected output in the list gets `"default": true` in the chooser JSON. `"focused"` still reports compositor focus. An empty string disables the preference. Changes apply the next time the picker opens.
+
+To skip the picker, set `chooser_cmd` to a shell command (run via `sh -c`) that returns a fixed selection:
+
+```toml
+[screencast]
+chooser_cmd = "echo '{\"selections\":[{\"kind\":\"monitor\",\"output\":\"DP-1\"}]}'"
+```
+
+**Warning:** This command selects the entire monitor without prompting, even for window-only requests. It also replaces the picker for interactive screenshots when `screenshot.cmd` is empty. If `DP-1` is disconnected, the screencast request is cancelled.
 
 ## Screencast cursor modes
 

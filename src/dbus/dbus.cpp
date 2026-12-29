@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "dbus/clipboard.h"
 #include "dbus/global_shortcuts.h"
+#include "dbus/inhibit.h"
 #include "dbus/input_capture.h"
 #include "dbus/screencast.h"
 #include "dbus/screenshot.h"
@@ -59,6 +60,7 @@ namespace xdpu {
     std::unique_ptr<sdbus::IObject> desktopObject;
     std::unique_ptr<ScreenshotPortal> screenshot;
     std::unique_ptr<ScreenCastPortal> screencast;
+    std::unique_ptr<InhibitPortal> inhibit;
     std::unique_ptr<DataControl> dataControl;
     std::unique_ptr<ClipboardPortal> clipboard;
     std::unique_ptr<InputCapturePortal> inputCapture;
@@ -79,6 +81,7 @@ namespace xdpu {
       screencast =
           std::make_unique<ScreenCastPortal>(loop, *connection, *desktopObject, this->config, wayland, pipewire);
 
+      inhibit = std::make_unique<InhibitPortal>(loop, *connection, *desktopObject);
       dataControl = std::make_unique<DataControl>(wayland);
       clipboard = std::make_unique<ClipboardPortal>(loop, *connection, *desktopObject, *dataControl);
       inputCapture = std::make_unique<InputCapturePortal>(loop, *connection, *desktopObject, wayland, *clipboard);
@@ -105,6 +108,7 @@ namespace xdpu {
       inputCapture.reset();
       clipboard.reset();
       dataControl.reset();
+      inhibit.reset();
       screencast.reset();
       screenshot.reset();
       desktopObject.reset();
