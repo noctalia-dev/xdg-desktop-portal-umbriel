@@ -1249,7 +1249,7 @@ namespace xdpu {
             {"width", output.width},
             {"height", output.height},
             {"focused", focusedOutput == output.name},
-            {"default", !resolvedDefault.empty() && resolvedDefault == output.name},
+            {"default", resolvedDefault == output.name},
         });
       }
     }
