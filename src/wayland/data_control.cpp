@@ -212,7 +212,7 @@ namespace xdpu {
 
   const std::vector<std::string>& DataControl::mimeTypes() const { return m_impl->mimeTypes; }
 
-  bool DataControl::owned() const { return m_impl->source != nullptr && m_impl->selection != nullptr; }
+  bool DataControl::owned() const { return m_impl->source != nullptr; }
 
   int DataControl::receive(const std::string& mimeType) {
     if (!available() || m_impl->selection == nullptr || !std::ranges::contains(m_impl->mimeTypes, mimeType)) {
@@ -234,23 +234,25 @@ namespace xdpu {
     if (!available()) {
       return;
     }
-    m_impl->destroySource();
-    if (mimeTypes.empty()) {
-      ext_data_control_device_v1_set_selection(m_impl->device, nullptr);
-      m_impl->wayland.flush();
-      return;
+    auto* previous = std::exchange(m_impl->source, nullptr);
+    m_impl->send = nullptr;
+    if (!mimeTypes.empty()) {
+      m_impl->source = ext_data_control_manager_v1_create_data_source(m_impl->manager);
+      static constexpr ext_data_control_source_v1_listener listener{
+          .send = Impl::onSend,
+          .cancelled = Impl::onCancelled,
+      };
+      ext_data_control_source_v1_add_listener(m_impl->source, &listener, m_impl.get());
+      for (const auto& mimeType : mimeTypes) {
+        ext_data_control_source_v1_offer(m_impl->source, mimeType.c_str());
+      }
+      m_impl->send = std::move(send);
     }
-    m_impl->source = ext_data_control_manager_v1_create_data_source(m_impl->manager);
-    static constexpr ext_data_control_source_v1_listener listener{
-        .send = Impl::onSend,
-        .cancelled = Impl::onCancelled,
-    };
-    ext_data_control_source_v1_add_listener(m_impl->source, &listener, m_impl.get());
-    for (const auto& mimeType : mimeTypes) {
-      ext_data_control_source_v1_offer(m_impl->source, mimeType.c_str());
-    }
-    m_impl->send = std::move(send);
     ext_data_control_device_v1_set_selection(m_impl->device, m_impl->source);
+    // Destroying the current selection's source first would announce an empty clipboard in between.
+    if (previous != nullptr) {
+      ext_data_control_source_v1_destroy(previous);
+    }
     m_impl->wayland.flush();
   }
 
