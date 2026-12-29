@@ -1,14 +1,24 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace xdpu {
 
   class WaylandContext;
+
+  constexpr size_t kMimeTypeLimit = 128;
+  // A longer string overflows libwayland's 4096-byte message limit, which closes the connection.
+  constexpr size_t kMimeTypeLength = 4083;
+
+  inline bool validMimeType(std::string_view mimeType) {
+    return !mimeType.empty() && mimeType.size() <= kMimeTypeLength && !mimeType.contains('\0');
+  }
 
   // The seat's regular clipboard through ext-data-control-v1. One instance serves every portal session: it
   // mirrors the current selection's MIME types and can own the selection with a source of its own.
@@ -26,7 +36,7 @@ namespace xdpu {
     bool available() const;
     // MIME types of the current selection; empty when the clipboard is empty.
     const std::vector<std::string>& mimeTypes() const;
-    // True while the current selection is the source set through setSelection.
+    // True from setSelection until another client replaces the selection or it is cleared.
     bool owned() const;
 
     // Starts reading the current selection as mimeType and returns the read end, or -1.

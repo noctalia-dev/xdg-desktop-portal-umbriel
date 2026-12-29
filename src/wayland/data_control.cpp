@@ -17,15 +17,6 @@
 
 namespace xdpu {
 
-  namespace {
-    constexpr size_t kMimeTypeLimit = 128;
-    constexpr size_t kMimeTypeLength = 4096;
-
-    bool validMimeType(std::string_view mimeType) {
-      return !mimeType.empty() && mimeType.size() <= kMimeTypeLength && !mimeType.contains('\0');
-    }
-  } // namespace
-
   struct DataControl::Impl {
     WaylandContext& wayland;
     wl_registry* registry = nullptr;

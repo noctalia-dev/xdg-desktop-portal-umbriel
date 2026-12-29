@@ -10,7 +10,6 @@
 #include <map>
 #include <sdbus-c++/sdbus-c++.h>
 #include <string>
-#include <string_view>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -20,17 +19,11 @@ namespace xdpu {
   namespace {
     constexpr char kInterface[] = "org.freedesktop.impl.portal.Clipboard";
     constexpr size_t kTransferLimit = 64;
-    constexpr size_t kMimeTypeLimit = 128;
-    constexpr size_t kMimeTypeLength = 4096;
     // How long a session may take from SelectionTransfer to SelectionWriteDone before the reader gets EOF.
     constexpr int kTransferTimeoutMs = 30000;
 
     sdbus::Error failure(const char* message) {
       return sdbus::Error{sdbus::Error::Name{"org.freedesktop.portal.Error.Failed"}, message};
-    }
-
-    bool validMimeType(std::string_view mimeType) {
-      return !mimeType.empty() && mimeType.size() <= kMimeTypeLength && !mimeType.contains('\0');
     }
   } // namespace
 
@@ -188,9 +181,6 @@ namespace xdpu {
 
     sdbus::UnixFd selectionRead(const sdbus::ObjectPath& session, const std::string& mimeType) {
       requireEnabled(session);
-      if (!validMimeType(mimeType)) {
-        throw failure("Invalid mime type");
-      }
       const int fd = dataControl.receive(mimeType);
       if (fd < 0) {
         throw failure("The clipboard has no content of this mime type");
