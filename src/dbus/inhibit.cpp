@@ -116,7 +116,6 @@ namespace xdpu {
 
     std::vector<std::function<void()>> deferred;
     int deferredTimer = 0;
-    std::unique_ptr<sdbus::IConnection> systemConnection;
     std::unique_ptr<sdbus::IProxy> screenSaver;
     std::map<std::string, std::unique_ptr<Inhibition>> requests;
     std::map<std::string, std::unique_ptr<sdbus::IObject>> monitors;
@@ -203,6 +202,7 @@ namespace xdpu {
             screenSaverInhibitCall(inhibition),
             [this, handle, id](sdbus::MethodReply reply, const std::optional<sdbus::Error>& error) {
               if (error) {
+                std::println(stderr, "dbus: screensaver inhibit failed for {}: {}", handle, error->what());
                 return;
               }
               uint32_t cookie = 0;
@@ -220,7 +220,7 @@ namespace xdpu {
             kAsyncTimeout
         );
       } catch (const sdbus::Error& error) {
-        std::println(stderr, "dbus: screensaver inhibit failed for {}: {}", inhibition.who, error.what());
+        std::println(stderr, "dbus: screensaver inhibit failed for {}: {}", handle, error.what());
       }
     }
 
@@ -263,22 +263,13 @@ namespace xdpu {
       object.emitSignal("StateChanged").onInterface(kInterface).withArguments(sdbus::ObjectPath{path}, state);
     }
 
-    sdbus::IConnection& systemBus() {
-      if (!systemConnection) {
-        try {
-          systemConnection = sdbus::createSystemBusConnection();
-        } catch (const sdbus::Error& error) {
-          throw failure(std::format("Unable to connect to system bus: {}", error.what()).c_str());
-        }
-      }
-      return *systemConnection;
-    }
-
     sdbus::UnixFd inhibitLogin1(uint32_t flags, const std::string& who, const std::string& reason) {
       sdbus::UnixFd fd;
       try {
+        // One connection per call: closing it after a timeout discards a late reply, whose fd would hold the lock.
+        const auto systemBus = sdbus::createSystemBusConnection();
         auto proxy =
-            sdbus::createProxy(systemBus(), sdbus::ServiceName{kLogin1ServiceName}, sdbus::ObjectPath{kLogin1Path});
+            sdbus::createProxy(*systemBus, sdbus::ServiceName{kLogin1ServiceName}, sdbus::ObjectPath{kLogin1Path});
         proxy->callMethod("Inhibit")
             .onInterface(kLogin1Interface)
             .withTimeout(kCallTimeout)
