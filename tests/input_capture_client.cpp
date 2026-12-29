@@ -463,10 +463,15 @@ namespace {
           throw std::runtime_error("a clipboard read is already running");
         }
         sdbus::UnixFd fd;
-        m_portal->callMethod("SelectionRead")
-            .onInterface(kClipboardInterface)
-            .withArguments(m_session, mimeType)
-            .storeResultsTo(fd);
+        try {
+          m_portal->callMethod("SelectionRead")
+              .onInterface(kClipboardInterface)
+              .withArguments(m_session, mimeType)
+              .storeResultsTo(fd);
+        } catch (const sdbus::Error& error) {
+          std::println("rejected clipboard-read mime_type={} error={}", mimeType, error.getMessage());
+          return;
+        }
         m_readFd = dup(fd.get());
         if (m_readFd < 0 || fcntl(m_readFd, F_SETFL, O_NONBLOCK) != 0) {
           throw std::runtime_error("cannot take the clipboard read fd");

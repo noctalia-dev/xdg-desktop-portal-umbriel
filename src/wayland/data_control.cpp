@@ -77,12 +77,8 @@ namespace xdpu {
         ext_data_control_offer_v1_destroy(offer);
       }
       offers.clear();
-      if (selection != nullptr) {
-        ext_data_control_offer_v1_destroy(selection);
-        selection = nullptr;
-      }
       const bool hadSelection = !mimeTypes.empty();
-      mimeTypes.clear();
+      dropSelection();
       if (device != nullptr) {
         ext_data_control_device_v1_destroy(device);
         device = nullptr;
@@ -90,6 +86,15 @@ namespace xdpu {
       if (hadSelection && changed) {
         changed();
       }
+    }
+
+    // Forgets the mirrored selection, not the owned source.
+    void dropSelection() {
+      if (selection != nullptr) {
+        ext_data_control_offer_v1_destroy(selection);
+        selection = nullptr;
+      }
+      mimeTypes.clear();
     }
 
     void destroySource() {
@@ -151,11 +156,7 @@ namespace xdpu {
 
     static void onSelection(void* data, ext_data_control_device_v1*, ext_data_control_offer_v1* offer) {
       auto& impl = *static_cast<Impl*>(data);
-      if (impl.selection != nullptr) {
-        ext_data_control_offer_v1_destroy(impl.selection);
-        impl.selection = nullptr;
-      }
-      impl.mimeTypes.clear();
+      impl.dropSelection();
       if (offer != nullptr) {
         const auto found = impl.offers.find(offer);
         if (found != impl.offers.end()) {
@@ -249,6 +250,8 @@ namespace xdpu {
       m_impl->send = std::move(send);
     }
     ext_data_control_device_v1_set_selection(m_impl->device, m_impl->source);
+    // The compositor announces the new selection; until then a read must not return the replaced one.
+    m_impl->dropSelection();
     // Destroying the current selection's source first would announce an empty clipboard in between.
     if (previous != nullptr) {
       ext_data_control_source_v1_destroy(previous);
@@ -257,6 +260,10 @@ namespace xdpu {
   }
 
   void DataControl::clearSelection() {
+    if (!owned()) {
+      return;
+    }
+    m_impl->dropSelection();
     m_impl->destroySource();
     m_impl->wayland.flush();
   }

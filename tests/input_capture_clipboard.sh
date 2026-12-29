@@ -18,7 +18,8 @@ PIDS=()
 SUCCESS=0
 cleanup() {
   local pid
-  for pid in "${PIDS[@]}"; do kill "$pid" 2> /dev/null || true; done
+  # A failure may leave the compositor stopped, and a stopped process does not end on SIGTERM.
+  for pid in "${PIDS[@]}"; do kill "$pid" 2> /dev/null && kill -CONT "$pid" 2> /dev/null || true; done
   for pid in "${PIDS[@]}"; do wait "$pid" 2> /dev/null || true; done
   if ((SUCCESS)); then rm -rf "$RUNTIME"; else echo "logs retained in $RUNTIME"; fi
 }
@@ -72,7 +73,8 @@ mkfifo "$RUNTIME/physical.fifo"
 exec {PHYSICAL_FD}<> "$RUNTIME/physical.fifo"
 WAYLAND_DISPLAY=isolated-parent WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
   "$BUILD/tests/input-capture-compositor" "$RUNTIME/config.toml" <&"$PHYSICAL_FD" > "$COMPOSITOR_LOG" 2>&1 &
-PIDS+=("$!")
+readonly COMPOSITOR_PID=$!
+PIDS+=("$COMPOSITOR_PID")
 await "$COMPOSITOR_LOG" 'ready display=' 1 "the isolated compositor"
 WAYLAND_DISPLAY=$(sed -n 's/^ready display=\([^ ]*\).*/\1/p' "$COMPOSITOR_LOG" | head -1)
 UMBRIEL_SOCKET=$(sed -n 's/^ready .*socket=\([^ ]*\).*/\1/p' "$COMPOSITOR_LOG" | head -1)
@@ -153,11 +155,29 @@ send "clipboard-set $TYPE copied remotely"
 await "$LOG" 'clipboard-owner-changed owner=1' 1 "owning the selection"
 await_paste 'copied remotely' "the session's selection"
 
+# Replacing its own selection keeps the session the owner, with no change to another owner in between.
+owned=$(grep -c '^clipboard-owner-changed owner=1' "$LOG")
+lost=$(grep -c '^clipboard-owner-changed owner=0' "$LOG")
+send "clipboard-set $TYPE first of two" "clipboard-set $TYPE second of two"
+await "$LOG" 'clipboard-owner-changed owner=1' "$((owned + 2))" "owning both selections"
+await_paste 'second of two' "the replaced selection"
+if (($(grep -c '^clipboard-owner-changed owner=0' "$LOG") != lost)); then
+  echo "replacing its own selection cost the session the ownership: $(cat "$LOG")"
+  exit 1
+fi
+
 changes=$(grep -c '^clipboard-owner-changed owner=0' "$LOG")
 copy 'copied again'
 await "$LOG" 'clipboard-owner-changed owner=0' "$((changes + 1))" "a local copy replacing the session's selection"
 send "clipboard-read $TYPE"
 await "$LOG" "clipboard-content mime_type=$TYPE text=copied again" 1 "reading the new local selection"
+
+# Until the compositor has announced a new selection, a read must not return the replaced one.
+kill -STOP "$COMPOSITOR_PID"
+send "clipboard-set $TYPE replaced" "clipboard-read $TYPE"
+await "$LOG" 'rejected clipboard-read' 1 "refusing to read a replaced selection"
+kill -CONT "$COMPOSITOR_PID"
+await_paste 'replaced' "the selection set while the compositor was busy"
 
 # A closing session takes its own selection with it.
 send "clipboard-set $TYPE gone with the session"

@@ -34,7 +34,8 @@ namespace xdpu {
     DataControl& operator=(const DataControl&) = delete;
 
     bool available() const;
-    // MIME types of the current selection; empty when the clipboard is empty.
+    // MIME types of the current selection; empty when the clipboard is empty, and after setSelection or clearSelection
+    // until the compositor announces the result.
     const std::vector<std::string>& mimeTypes() const;
     // True from setSelection until another client replaces the selection or it is cleared.
     bool owned() const;
