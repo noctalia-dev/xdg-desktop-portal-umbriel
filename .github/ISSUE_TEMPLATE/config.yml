@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Umbriel compositor issues
-    url: https://github.com/noctalia-dev/umbriel/issues
-    about: Report compositor behavior, window management, input, or rendering issues here.
-  - name: Noctalia Discord
-    url: https://discord.noctalia.dev
-    about: Ask questions and discuss ideas before opening an issue.
+  - name: Report a bug
+    url: https://github.com/noctalia-dev/pollen/discussions/new?category=bug-reports
+    about: Development has moved to Pollen. Report new bugs there.
+  - name: Request a feature
+    url: https://github.com/noctalia-dev/pollen/discussions/new?category=feature-requests
+    about: Share new ideas in Pollen Discussions.
+  - name: Get help
+    url: https://github.com/noctalia-dev/pollen/discussions/new?category=help-support
+    about: Ask the community, or join Discord at https://discord.noctalia.dev

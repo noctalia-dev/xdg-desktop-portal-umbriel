@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **The Umbriel portal has moved to [Pollen](https://github.com/noctalia-dev/pollen/tree/main/portal).** This repository no longer receives changes and will be archived. Existing releases stay available and keep working. Report bugs and share ideas in [Pollen Discussions](https://github.com/noctalia-dev/pollen/discussions). [Read the announcement](https://github.com/noctalia-dev/pollen/discussions/16).
+
 # xdg-desktop-portal-umbriel
 
 An [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) backend for the [Umbriel](https://github.com/noctalia-dev/umbriel) compositor.
